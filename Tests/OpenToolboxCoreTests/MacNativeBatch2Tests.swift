@@ -388,6 +388,279 @@ struct MacNativeBatch2Tests {
         return makeAppleDoubleWithEntryID(9, payload: payload)
     }
 
+    private func makeAppleDoubleWithRawEmbeddedAttr(
+        rawName: [UInt8],
+        value: Data
+    ) -> Data {
+        let entrySize = 11 + rawName.count
+        let paddedEntrySize = (entrySize + 3) & ~3
+        let entry9Offset = 26 + 12
+        let attrHeaderOffset = entry9Offset + 34
+        let dataStart = attrHeaderOffset + 36 + paddedEntrySize
+        let totalSize = dataStart + value.count
+
+        var payload = Data(repeating: 0, count: 34)
+        func appendBE32(_ v: UInt32) {
+            payload.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        func appendBE16(_ v: UInt16) {
+            payload.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        appendBE32(0x4154_5452)
+        appendBE32(0)
+        appendBE32(UInt32(totalSize))
+        appendBE32(UInt32(dataStart))
+        appendBE32(UInt32(value.count))
+        payload.append(contentsOf: [UInt8](repeating: 0, count: 12))
+        appendBE16(0)
+        appendBE16(1)
+        appendBE32(UInt32(dataStart))
+        appendBE32(UInt32(value.count))
+        appendBE16(0)
+        payload.append(UInt8(rawName.count))
+        payload.append(contentsOf: rawName)
+        if paddedEntrySize > entrySize {
+            payload.append(contentsOf: [UInt8](repeating: 0, count: paddedEntrySize - entrySize))
+        }
+        payload.append(value)
+        return makeAppleDoubleWithEntryID(9, payload: payload)
+    }
+
+    private func makeAppleDoubleWithOverlappingEmbeddedAttrs() -> Data {
+        let nameA = Array("com.example.a".utf8) + [0]
+        let nameB = Array("com.example.b".utf8) + [0]
+        let sizeA = (11 + nameA.count + 3) & ~3
+        let sizeB = (11 + nameB.count + 3) & ~3
+        let entry9Offset = 26 + 12
+        let attrHeaderOffset = entry9Offset + 34
+        let dataStart = attrHeaderOffset + 36 + sizeA + sizeB
+        let sharedValue = Data("overlap!".utf8)
+        let totalSize = dataStart + sharedValue.count
+
+        var payload = Data(repeating: 0, count: 34)
+        func appendBE32(_ v: UInt32) {
+            payload.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        func appendBE16(_ v: UInt16) {
+            payload.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        appendBE32(0x4154_5452)
+        appendBE32(0)
+        appendBE32(UInt32(totalSize))
+        appendBE32(UInt32(dataStart))
+        appendBE32(UInt32(sharedValue.count))
+        payload.append(contentsOf: [UInt8](repeating: 0, count: 12))
+        appendBE16(0)
+        appendBE16(2)
+        for (nameBytes, paddedSize, offset) in [(nameA, sizeA, dataStart), (nameB, sizeB, dataStart + 2)] {
+            appendBE32(UInt32(offset))
+            appendBE32(UInt32(4))
+            appendBE16(0)
+            payload.append(UInt8(nameBytes.count))
+            payload.append(contentsOf: nameBytes)
+            let rawSize = 11 + nameBytes.count
+            if paddedSize > rawSize {
+                payload.append(contentsOf: [UInt8](repeating: 0, count: paddedSize - rawSize))
+            }
+        }
+        payload.append(sharedValue)
+        return makeAppleDoubleWithEntryID(9, payload: payload)
+    }
+
+    private func makeAppleDoubleWithTwoEntries(
+        entry1: (id: UInt32, offset: UInt32, length: UInt32),
+        entry2: (id: UInt32, offset: UInt32, length: UInt32),
+        body: Data
+    ) -> Data {
+        var data = Data()
+        func appendBE32(_ v: UInt32) {
+            data.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        func appendBE16(_ v: UInt16) {
+            data.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        appendBE32(0x0005_1607)
+        appendBE32(0x0002_0000)
+        data.append(contentsOf: [UInt8](repeating: 0, count: 16))
+        appendBE16(2)
+        for entry in [entry1, entry2] {
+            appendBE32(entry.id)
+            appendBE32(entry.offset)
+            appendBE32(entry.length)
+        }
+        data.append(body)
+        return data
+    }
+
+    @Test func appleDoubleMergePreservesSidecarOnReplacementFailureAndMalformedInputs() async throws {
+        var insideTable = makeAppleDouble(resourceFork: Data("abcd".utf8))
+        insideTable[30] = 0
+        insideTable[31] = 0
+        insideTable[32] = 0
+        insideTable[33] = 26
+        #expect(FileMetadataTool.parseAppleDouble(insideTable) == nil)
+
+        let overlappingOuter = makeAppleDoubleWithTwoEntries(
+            entry1: (id: 9, offset: 50, length: 32),
+            entry2: (id: 2, offset: 70, length: 12),
+            body: Data(repeating: 1, count: 40)
+        )
+        #expect(FileMetadataTool.parseAppleDouble(overlappingOuter) == nil)
+
+        let overlappingEmbedded = makeAppleDoubleWithOverlappingEmbeddedAttrs()
+        #expect(FileMetadataTool.parseAppleDouble(overlappingEmbedded) == nil)
+
+        let missingNullName = makeAppleDoubleWithRawEmbeddedAttr(
+            rawName: Array("com.example.nonul".utf8),
+            value: Data("val".utf8)
+        )
+        let interiorNullName = makeAppleDoubleWithRawEmbeddedAttr(
+            rawName: Array("com.example".utf8) + [0] + Array("tail".utf8) + [0],
+            value: Data("val".utf8)
+        )
+        let invalidUTF8Name = makeAppleDoubleWithRawEmbeddedAttr(
+            rawName: [0x63, 0x6F, 0xFF, 0x00],
+            value: Data("val".utf8)
+        )
+        #expect(FileMetadataTool.parseAppleDouble(missingNullName) == nil)
+        #expect(FileMetadataTool.parseAppleDouble(interiorNullName) == nil)
+        #expect(FileMetadataTool.parseAppleDouble(invalidUTF8Name) == nil)
+
+        try await withTemporaryDirectory { directory in
+            let malformedDir = directory.appending(path: "Malformed", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: malformedDir, withIntermediateDirectories: true)
+            let malformedTarget = malformedDir.appending(path: "item.bin")
+            let malformedSidecar = malformedDir.appending(path: "._item.bin")
+            try Data("payload".utf8).write(to: malformedTarget)
+            try invalidUTF8Name.write(to: malformedSidecar)
+
+            let malformedScan = try FileMetadataTool.scanCleanupFolder(at: malformedDir)
+            let malformedOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(from: malformedScan)
+            #expect(malformedOutcome == CleanupActionOutcome(cleaned: 0, skipped: 1))
+            #expect(FileManager.default.fileExists(atPath: malformedSidecar.path))
+            #expect(try FileMetadataTool.inspect(at: malformedTarget).attributes.isEmpty)
+
+            let replaceDir = directory.appending(path: "Replace", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: replaceDir, withIntermediateDirectories: true)
+            let replaceTarget = replaceDir.appending(path: "note.txt")
+            let replaceSidecar = replaceDir.appending(path: "._note.txt")
+            try Data("v1".utf8).write(to: replaceTarget)
+            try makeAppleDouble(resourceFork: Data("rsrc-v1".utf8)).write(to: replaceSidecar)
+
+            let replaceScan = try FileMetadataTool.scanCleanupFolder(at: replaceDir)
+            let replaceOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(
+                from: replaceScan,
+                hooks: FileMetadataTool.AppleDoubleMergeHooks(beforeCommit: { companionURL in
+                    let replacement = replaceDir.appending(path: "note.txt.tmp")
+                    try? Data("v2".utf8).write(to: replacement)
+                    _ = Darwin.rename(replacement.path, companionURL.path)
+                })
+            )
+            #expect(replaceOutcome.cleaned == 0)
+            #expect(replaceOutcome.skipped == 1)
+            #expect(replaceOutcome.warnings.count == 1)
+            #expect(FileManager.default.fileExists(atPath: replaceSidecar.path))
+
+            let partialDir = directory.appending(path: "PartialWrite", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: partialDir, withIntermediateDirectories: true)
+            let partialTarget = partialDir.appending(path: "photo.jpg")
+            let partialSidecar = partialDir.appending(path: "._photo.jpg")
+            try Data("jpg".utf8).write(to: partialTarget)
+            var finderAndAttr = Data(repeating: 0, count: 34)
+            finderAndAttr[0] = 0x54
+            let tagName = Array("com.example.tag".utf8) + [0]
+            let tagEntryPadded = (11 + tagName.count + 3) & ~3
+            let tagValue = Data("tag-val".utf8)
+            let entry9Start = 50
+            let attrStart = entry9Start + 34
+            let dataStart = attrStart + 36 + tagEntryPadded
+            let totalSize = dataStart + tagValue.count
+            func appendBE32(_ buf: inout Data, _ v: UInt32) {
+                buf.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+            }
+            func appendBE16(_ buf: inout Data, _ v: UInt16) {
+                buf.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+            }
+            appendBE32(&finderAndAttr, 0x4154_5452)
+            appendBE32(&finderAndAttr, 0)
+            appendBE32(&finderAndAttr, UInt32(totalSize))
+            appendBE32(&finderAndAttr, UInt32(dataStart))
+            appendBE32(&finderAndAttr, UInt32(tagValue.count))
+            finderAndAttr.append(contentsOf: [UInt8](repeating: 0, count: 12))
+            appendBE16(&finderAndAttr, 0)
+            appendBE16(&finderAndAttr, 1)
+            appendBE32(&finderAndAttr, UInt32(dataStart))
+            appendBE32(&finderAndAttr, UInt32(tagValue.count))
+            appendBE16(&finderAndAttr, 0)
+            finderAndAttr.append(UInt8(tagName.count))
+            finderAndAttr.append(contentsOf: tagName)
+            finderAndAttr.append(contentsOf: [UInt8](repeating: 0, count: tagEntryPadded - (11 + tagName.count)))
+            finderAndAttr.append(tagValue)
+            let rsrcData = Data("rsrc-data".utf8)
+            let multiEntry = makeAppleDoubleWithTwoEntries(
+                entry1: (id: 9, offset: UInt32(entry9Start), length: UInt32(finderAndAttr.count)),
+                entry2: (id: 2, offset: UInt32(entry9Start + finderAndAttr.count), length: UInt32(rsrcData.count)),
+                body: finderAndAttr + rsrcData
+            )
+            try multiEntry.write(to: partialSidecar)
+
+            let partialScan = try FileMetadataTool.scanCleanupFolder(at: partialDir)
+            var writeCount = 0
+            let concurrentFinderInfo = Data(repeating: 0x5A, count: 32)
+            let concurrentValue = Data("concurrent-writer".utf8)
+            let partialOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(
+                from: partialScan,
+                hooks: FileMetadataTool.AppleDoubleMergeHooks(writeAttribute: { fd, name, data in
+                    writeCount += 1
+                    if writeCount == 1 {
+                        let rc = data.withUnsafeBytes {
+                            fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_CREATE)
+                        }
+                        if rc == 0 {
+                            _ = concurrentFinderInfo.withUnsafeBytes {
+                                fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_REPLACE)
+                            }
+                        }
+                        return rc
+                    }
+                    errno = EIO
+                    return -1
+                })
+            )
+            #expect(partialOutcome.cleaned == 0)
+            #expect(partialOutcome.skipped == 1)
+            #expect(partialOutcome.warnings.first?.contains("com.apple.FinderInfo") == true)
+            #expect(FileManager.default.fileExists(atPath: partialSidecar.path))
+            let afterPartial = try FileMetadataTool.inspect(at: partialTarget)
+            #expect(afterPartial.attributes.contains { $0.name == "com.apple.FinderInfo" && $0.data == concurrentFinderInfo })
+
+            let unlinkDir = directory.appending(path: "UnlinkFail", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: unlinkDir, withIntermediateDirectories: true)
+            let unlinkTarget = unlinkDir.appending(path: "clip.mov")
+            let unlinkSidecar = unlinkDir.appending(path: "._clip.mov")
+            try Data("mov".utf8).write(to: unlinkTarget)
+            try makeAppleDouble(resourceFork: Data("initial-rsrc".utf8)).write(to: unlinkSidecar)
+
+            let unlinkScan = try FileMetadataTool.scanCleanupFolder(at: unlinkDir)
+            let unlinkOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(
+                from: unlinkScan,
+                hooks: FileMetadataTool.AppleDoubleMergeHooks(unlinkStaged: { _, _ in
+                    _ = concurrentValue.withUnsafeBytes {
+                        setxattr(unlinkTarget.path, "com.apple.ResourceFork", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+                    }
+                    errno = EPERM
+                    return -1
+                })
+            )
+            #expect(unlinkOutcome.cleaned == 0)
+            #expect(unlinkOutcome.skipped == 1)
+            #expect(unlinkOutcome.warnings.first?.contains("com.apple.ResourceFork") == true)
+            #expect(FileManager.default.fileExists(atPath: unlinkSidecar.path))
+            let afterUnlinkFail = try FileMetadataTool.inspect(at: unlinkTarget)
+            #expect(afterUnlinkFail.attributes.contains { $0.name == "com.apple.ResourceFork" && $0.data == concurrentValue })
+        }
+    }
+
     @Test func packageInspectorPreservesSpacesAndRefusesEscapingSymlinks() async throws {
         let xml = Data("""
             <?xml version="1.0" encoding="utf-8"?>
@@ -439,6 +712,20 @@ struct MacNativeBatch2Tests {
 
             let scanned = PackageInspector.scanExpandedComponents(stagingRoot: staging, bomCopiesDir: boms)
             #expect(scanned.isEmpty)
+
+            let oversizedSub = expanded.appending(path: "Oversized.pkg", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: oversizedSub, withIntermediateDirectories: true)
+            try xml.write(to: oversizedSub.appending(path: "PackageInfo"))
+            try Data(repeating: 0x42, count: 64).write(to: oversizedSub.appending(path: "Bom"))
+
+            let oversizedScanned = PackageInspector.scanExpandedComponents(
+                stagingRoot: staging,
+                bomCopiesDir: boms,
+                maxBomBytes: 16
+            )
+            #expect(oversizedScanned.count == 1)
+            #expect(oversizedScanned.first?.verifiedBomURL == nil)
+            #expect(oversizedScanned.first?.bomUnavailableReason != nil)
         }
 
         #expect(PackageInspector.isValidReceiptID("com.apple.pkg.CLTools") == true)

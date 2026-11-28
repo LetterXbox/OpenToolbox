@@ -353,7 +353,36 @@ public enum FileMetadataTool {
         )
     }
 
+    struct AppleDoubleMergeHooks {
+        var beforeCommit: ((URL) -> Void)?
+        var writeAttribute: (Int32, String, Data) -> Int32
+        var unlinkStaged: (Int32, String) -> Int32
+
+        init(
+            beforeCommit: ((URL) -> Void)? = nil,
+            writeAttribute: @escaping (Int32, String, Data) -> Int32 = { fd, name, data in
+                data.withUnsafeBytes {
+                    fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_CREATE)
+                }
+            },
+            unlinkStaged: @escaping (Int32, String) -> Int32 = { parentFD, name in
+                unlinkat(parentFD, name, 0)
+            }
+        ) {
+            self.beforeCommit = beforeCommit
+            self.writeAttribute = writeAttribute
+            self.unlinkStaged = unlinkStaged
+        }
+    }
+
     public static func mergeAndCleanAppleDoubleFiles(from scan: FolderCleanupScan) throws -> CleanupActionOutcome {
+        try mergeAndCleanAppleDoubleFiles(from: scan, hooks: AppleDoubleMergeHooks())
+    }
+
+    static func mergeAndCleanAppleDoubleFiles(
+        from scan: FolderCleanupScan,
+        hooks: AppleDoubleMergeHooks
+    ) throws -> CleanupActionOutcome {
         let rootFD = try openVerifiedRoot(for: scan)
         defer { close(rootFD) }
 
@@ -379,7 +408,8 @@ public enum FileMetadataTool {
                 expectedSidecarIdentity: item.identity,
                 expectedCompanionIdentity: expectedCompanion,
                 parentFD: parentFD,
-                parentURL: parentURL
+                parentURL: parentURL,
+                hooks: hooks
             )
             if outcome.cleaned {
                 cleaned += 1
@@ -511,7 +541,8 @@ public enum FileMetadataTool {
         expectedSidecarIdentity: FileIdentity,
         expectedCompanionIdentity: FileIdentity,
         parentFD: Int32,
-        parentURL: URL
+        parentURL: URL,
+        hooks: AppleDoubleMergeHooks
     ) -> (cleaned: Bool, warning: String?) {
         var pre = stat()
         guard fstatat(parentFD, sidecarName, &pre, AT_SYMLINK_NOFOLLOW) == 0,
@@ -594,37 +625,41 @@ public enum FileMetadataTool {
 
         var writtenNames: [String] = []
         for (attrName, attrData) in pendingWrites {
-            let rc = attrData.withUnsafeBytes {
-                fsetxattr(companionFD, attrName, $0.baseAddress, $0.count, 0, XATTR_CREATE)
-            }
+            let rc = hooks.writeAttribute(companionFD, attrName, attrData)
             if rc != 0 {
-                var rollbackFailed = false
-                for written in writtenNames.reversed() {
-                    if fremovexattr(companionFD, written, 0) != 0 && errno != ENOATTR {
-                        rollbackFailed = true
-                    }
-                }
-                let note: String? = rollbackFailed
-                    ? coreLocalized("Partial metadata write on “\(companionName)” could not be fully rolled back.")
-                    : nil
-                return restore(extraWarning: note)
+                return restore(
+                    extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
+                )
             }
             writtenNames.append(attrName)
         }
 
-        if unlinkat(parentFD, staged, 0) == 0 {
+        hooks.beforeCommit?(companionURL)
+
+        var postCompStat = stat()
+        guard fstatat(parentFD, companionName, &postCompStat, AT_SYMLINK_NOFOLLOW) == 0,
+              ((postCompStat.st_mode & S_IFMT) == S_IFREG || (postCompStat.st_mode & S_IFMT) == S_IFDIR),
+              FileIdentity(postCompStat) == expectedCompanionIdentity
+        else {
+            return restore(
+                extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
+            )
+        }
+
+        if hooks.unlinkStaged(parentFD, staged) == 0 {
             return (true, nil)
         }
-        var rollbackFailed = false
-        for written in writtenNames.reversed() {
-            if fremovexattr(companionFD, written, 0) != 0 && errno != ENOATTR {
-                rollbackFailed = true
-            }
-        }
-        let note: String? = rollbackFailed
-            ? coreLocalized("Partial metadata write on “\(companionName)” could not be fully rolled back.")
-            : nil
-        return restore(extraWarning: note)
+        return restore(
+            extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
+        )
+    }
+
+    private static func partialWriteWarning(companionName: String, writtenNames: [String]) -> String? {
+        guard !writtenNames.isEmpty else { return nil }
+        let added = writtenNames.joined(separator: ", ")
+        return coreLocalized(
+            "Kept sidecar after incomplete merge on “\(companionName)”; already added: \(added)."
+        )
     }
 
     struct ParsedAppleDouble: Equatable, Sendable {
@@ -641,19 +676,24 @@ public enum FileMetadataTool {
     }
 
     static func parseAppleDouble(_ data: Data) -> ParsedAppleDouble? {
-        guard data.count >= 26 else { return nil }
+        guard data.count >= 26, data.count <= maxAppleDoubleReadBytes else { return nil }
         let magic = readUInt32BE(data, at: 0)
         let version = readUInt32BE(data, at: 4)
         guard magic == 0x0005_1607, version == 0x0002_0000 else { return nil }
 
         let entryCount = Int(readUInt16BE(data, at: 24))
-        guard entryCount > 0, 26 + entryCount * 12 <= data.count else { return nil }
+        let tableEnd = 26 + entryCount * 12
+        guard entryCount > 0, tableEnd <= data.count else { return nil }
+
+        struct EntryDescriptor {
+            let entryID: UInt32
+            let offset: Int
+            let length: Int
+        }
 
         var seenEntryIDs: Set<UInt32> = []
-        var finderInfo: Data?
-        var resourceFork: Data?
-        var attrs: [(String, Data)] = []
-        var seenAttrNames: Set<String> = []
+        var descriptors: [EntryDescriptor] = []
+        var nonEmptyRanges: [Range<Int>] = []
 
         for index in 0..<entryCount {
             let base = 26 + index * 12
@@ -661,13 +701,39 @@ public enum FileMetadataTool {
             let offset = Int(readUInt32BE(data, at: base + 4))
             let length = Int(readUInt32BE(data, at: base + 8))
             guard seenEntryIDs.insert(entryID).inserted else { return nil }
-            guard offset >= 0, length >= 0, offset + length <= data.count else { return nil }
+            guard offset >= 0,
+                  length >= 0,
+                  offset <= data.count,
+                  length <= data.count - offset
+            else { return nil }
+            if length > 0 {
+                guard offset >= tableEnd else { return nil }
+                nonEmptyRanges.append(offset..<(offset + length))
+            }
+            descriptors.append(EntryDescriptor(entryID: entryID, offset: offset, length: length))
+        }
 
+        let sortedRanges = nonEmptyRanges.sorted { $0.lowerBound < $1.lowerBound }
+        for (previous, current) in zip(sortedRanges, sortedRanges.dropFirst()) {
+            guard previous.upperBound <= current.lowerBound else { return nil }
+        }
+
+        var finderInfo: Data?
+        var resourceFork: Data?
+        var attrs: [(String, Data)] = []
+        var seenAttrNames: Set<String> = []
+        var remainingByteBudget = maxAppleDoubleReadBytes
+
+        for descriptor in descriptors {
+            let offset = descriptor.offset
+            let length = descriptor.length
             let slice = data[offset..<(offset + length)]
 
-            switch entryID {
+            switch descriptor.entryID {
             case 2:
-                if !slice.isEmpty {
+                if length > 0 {
+                    guard length <= remainingByteBudget else { return nil }
+                    remainingByteBudget -= length
                     resourceFork = Data(slice)
                 }
             case 9:
@@ -675,6 +741,8 @@ public enum FileMetadataTool {
                 if length >= 32 {
                     let info = Data(slice.prefix(32))
                     if info.contains(where: { $0 != 0 }) {
+                        guard 32 <= remainingByteBudget else { return nil }
+                        remainingByteBudget -= 32
                         finderInfo = info
                     }
                     if length > 32 {
@@ -688,11 +756,15 @@ public enum FileMetadataTool {
                                   let parsedAttrs = parseEmbeddedAttrBlock(
                                       data,
                                       headerOffset: attrHeaderOffset,
-                                      entryEnd: offset + length
+                                      entryEnd: offset + length,
+                                      maxTotalBytes: remainingByteBudget
                                   )
                             else { return nil }
                             for (name, value) in parsedAttrs {
-                                guard seenAttrNames.insert(name).inserted else { return nil }
+                                guard seenAttrNames.insert(name).inserted,
+                                      value.count <= remainingByteBudget
+                                else { return nil }
+                                remainingByteBudget -= value.count
                                 attrs.append((name, value))
                             }
                         }
@@ -722,7 +794,8 @@ public enum FileMetadataTool {
     private static func parseEmbeddedAttrBlock(
         _ data: Data,
         headerOffset: Int,
-        entryEnd: Int
+        entryEnd: Int,
+        maxTotalBytes: Int
     ) -> [(String, Data)]? {
         guard headerOffset + 36 <= entryEnd else { return nil }
         let totalSize = Int(readUInt32BE(data, at: headerOffset + 8))
@@ -733,14 +806,25 @@ public enum FileMetadataTool {
               dataStart >= headerOffset + 36,
               dataStart <= totalSize,
               dataLength >= 0,
-              dataStart + dataLength <= totalSize
+              dataLength <= totalSize - dataStart
         else { return nil }
         if totalSize < entryEnd {
             guard data[totalSize..<entryEnd].allSatisfy({ $0 == 0 }) else { return nil }
         }
+        let dataEnd = dataStart + dataLength
         let numAttrs = Int(readUInt16BE(data, at: headerOffset + 34))
         var cursor = headerOffset + 36
-        var result: [(String, Data)] = []
+
+        struct AttrSpec {
+            let name: String
+            let offset: Int
+            let length: Int
+        }
+
+        var specs: [AttrSpec] = []
+        var seenNames: Set<String> = []
+        var nonEmptyRanges: [Range<Int>] = []
+        var totalDecodedBytes = 0
 
         for _ in 0..<numAttrs {
             guard cursor + 11 <= dataStart else { return nil }
@@ -748,21 +832,43 @@ public enum FileMetadataTool {
             let attrLength = Int(readUInt32BE(data, at: cursor + 4))
             let nameLen = Int(data[cursor + 10])
             let nameStart = cursor + 11
-            guard nameLen > 0, nameStart + nameLen <= dataStart else { return nil }
+            guard nameLen > 0, nameLen <= dataStart - nameStart else { return nil }
+
+            let rawName = data[nameStart..<(nameStart + nameLen)]
+            guard rawName.last == 0 else { return nil }
+            let nameBytes = rawName.dropLast()
+            guard !nameBytes.isEmpty,
+                  !nameBytes.contains(0),
+                  let name = String(bytes: nameBytes, encoding: .utf8),
+                  seenNames.insert(name).inserted
+            else { return nil }
+
             guard attrOffset >= dataStart,
                   attrLength >= 0,
-                  attrOffset + attrLength <= dataStart + dataLength
+                  attrOffset <= dataEnd,
+                  attrLength <= dataEnd - attrOffset
             else { return nil }
-            let rawName = data[nameStart..<(nameStart + nameLen)]
-            let trimmedName = rawName.last == 0 ? rawName.dropLast() : rawName
-            let name = String(decoding: trimmedName, as: UTF8.self)
-            guard !name.isEmpty else { return nil }
-            result.append((name, Data(data[attrOffset..<(attrOffset + attrLength)])))
+            if attrLength > 0 {
+                nonEmptyRanges.append(attrOffset..<(attrOffset + attrLength))
+                guard attrLength <= maxTotalBytes - totalDecodedBytes else { return nil }
+                totalDecodedBytes += attrLength
+            }
+
+            specs.append(AttrSpec(name: name, offset: attrOffset, length: attrLength))
             let entrySize = 11 + nameLen
             let padded = (entrySize + 3) & ~3
+            guard padded <= dataStart - cursor else { return nil }
             cursor += padded
         }
-        return result
+
+        let sortedRanges = nonEmptyRanges.sorted { $0.lowerBound < $1.lowerBound }
+        for (previous, current) in zip(sortedRanges, sortedRanges.dropFirst()) {
+            guard previous.upperBound <= current.lowerBound else { return nil }
+        }
+
+        return specs.map { spec in
+            (spec.name, Data(data[spec.offset..<(spec.offset + spec.length)]))
+        }
     }
 
     private static func readUInt16BE(_ data: Data, at offset: Int) -> UInt16 {

@@ -200,6 +200,8 @@ struct PlistToolView: View {
         let requestID = UUID()
         convertRequestID = requestID
         isWorking = true
+        loadedFileURL = nil
+        loadedByteCount = nil
         result = nil
         exportedURL = nil
         error = nil

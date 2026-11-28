@@ -188,6 +188,7 @@ struct PackageInspectorView: View {
             ErrorMessage(text: message)
         case .loaded(let inspection):
             let needle = fileQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let hasUnavailableBom = inspection.components.contains { $0.bomUnavailableReason != nil }
             HStack {
                 TextField(L("Filter package files"), text: $fileQuery)
                     .textFieldStyle(.roundedBorder)
@@ -195,6 +196,14 @@ struct PackageInspectorView: View {
                     text: inspection.components.flatMap(\.files).joined(separator: "\n"),
                     label: L("Copy All Paths")
                 )
+            }
+            if hasUnavailableBom {
+                Label(
+                    L("One or more package components have an unavailable file list."),
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
             }
 
             ScrollView {
@@ -208,14 +217,20 @@ struct PackageInspectorView: View {
                             if let version = component.version {
                                 Badge(text: version, tint: .secondary)
                             }
-                            Badge(text: L("\(matchingFiles.count) files"), tint: .blue)
+                            if component.bomUnavailableReason != nil {
+                                Badge(text: L("File list unavailable"), tint: .orange)
+                            } else {
+                                Badge(text: L("\(matchingFiles.count) files"), tint: .blue)
+                            }
                         }) {
                             if let location = component.installLocation {
                                 Text(L("Install location: \(location)"))
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
-                            if matchingFiles.isEmpty {
+                            if let unavailableReason = component.bomUnavailableReason {
+                                Text(unavailableReason).foregroundStyle(.orange)
+                            } else if matchingFiles.isEmpty {
                                 Text(L("No matching payload files.")).foregroundStyle(.secondary)
                             } else {
                                 CodeOutput(text: matchingFiles.prefix(2_000).joined(separator: "\n"))

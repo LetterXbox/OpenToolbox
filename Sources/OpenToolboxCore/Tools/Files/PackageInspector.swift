@@ -9,6 +9,7 @@ public struct PackageComponentInfo: Equatable, Hashable, Identifiable, Sendable 
     public let payloadFileCount: Int?
     public let payloadKB: Int?
     public let files: [String]
+    public let bomUnavailableReason: String?
 
     public init(
         identifier: String,
@@ -16,7 +17,8 @@ public struct PackageComponentInfo: Equatable, Hashable, Identifiable, Sendable 
         installLocation: String?,
         payloadFileCount: Int?,
         payloadKB: Int?,
-        files: [String]
+        files: [String],
+        bomUnavailableReason: String? = nil
     ) {
         self.id = "\(identifier)-\(installLocation ?? "")"
         self.identifier = identifier
@@ -25,6 +27,7 @@ public struct PackageComponentInfo: Equatable, Hashable, Identifiable, Sendable 
         self.payloadFileCount = payloadFileCount
         self.payloadKB = payloadKB
         self.files = files
+        self.bomUnavailableReason = bomUnavailableReason
     }
 }
 
@@ -99,6 +102,7 @@ public enum PackageInspector {
         let name: String
         let info: ParsedPackageInfo?
         let verifiedBomURL: URL?
+        let bomUnavailableReason: String?
     }
 
     @MainActor
@@ -115,8 +119,8 @@ public enum PackageInspector {
         let expandedDir = stagingRoot.appending(path: "expanded", directoryHint: .isDirectory)
         let bomCopiesDir = stagingRoot.appending(path: "boms", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
-        try FileManager.default.createDirectory(at: bomCopiesDir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
+        try FileManager.default.createDirectory(at: bomCopiesDir, withIntermediateDirectories: false)
 
         // pkgutil --expand reads only package metadata and Bom archives without running scripts or extracting payloads.
         _ = try await MacUtilityCommand.run(pkgutil, arguments: ["--expand", standardized.path, expandedDir.path])
@@ -139,7 +143,8 @@ public enum PackageInspector {
                 installLocation: item.info?.installLocation,
                 payloadFileCount: item.info?.payloadFileCount,
                 payloadKB: item.info?.payloadKB,
-                files: files
+                files: files,
+                bomUnavailableReason: item.bomUnavailableReason
             ))
         }
 
@@ -242,7 +247,8 @@ public enum PackageInspector {
     static func scanExpandedComponents(
         stagingRoot: URL,
         expandedSubdirName: String = "expanded",
-        bomCopiesDir: URL
+        bomCopiesDir: URL,
+        maxBomBytes: Int = maxBomCopyBytes
     ) -> [ScannedComponent] {
         let stagingFD = open(stagingRoot.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard stagingFD >= 0 else { return [] }
@@ -256,15 +262,35 @@ public enum PackageInspector {
             let parsedInfo = infoData.flatMap(parsePackageInfoXML)
 
             var privateBomURL: URL?
-            if let bomData = readRegularChild(named: "Bom", in: dirFD, maxBytes: maxBomCopyBytes) {
-                let copyURL = bomCopiesDir.appending(path: "bom-\(UUID().uuidString)", directoryHint: .notDirectory)
-                if (try? bomData.write(to: copyURL, options: .withoutOverwriting)) != nil {
-                    privateBomURL = copyURL
+            var bomUnavailableReason: String?
+            var bomIsRegular = false
+            var bomStat = stat()
+            if fstatat(dirFD, "Bom", &bomStat, AT_SYMLINK_NOFOLLOW) == 0 {
+                bomIsRegular = (bomStat.st_mode & S_IFMT) == S_IFREG
+                if let bomData = readRegularChild(named: "Bom", in: dirFD, maxBytes: maxBomBytes) {
+                    let copyURL = bomCopiesDir.appending(path: "bom-\(UUID().uuidString)", directoryHint: .notDirectory)
+                    if (try? bomData.write(to: copyURL, options: .withoutOverwriting)) != nil {
+                        privateBomURL = copyURL
+                    } else {
+                        bomUnavailableReason = coreLocalized("File list unavailable: could not stage BOM for inspection.")
+                    }
+                } else {
+                    bomUnavailableReason = coreLocalized(
+                        "File list unavailable: BOM is unreadable, not a regular file, or exceeds the size limit."
+                    )
                 }
+            } else if errno != ENOENT {
+                bomUnavailableReason = coreLocalized("File list unavailable: could not inspect BOM.")
             }
 
-            guard parsedInfo != nil || privateBomURL != nil else { return nil }
-            return ScannedComponent(name: name, info: parsedInfo, verifiedBomURL: privateBomURL)
+            let hasRegularUnavailableBom = bomIsRegular && bomUnavailableReason != nil
+            guard parsedInfo != nil || privateBomURL != nil || hasRegularUnavailableBom else { return nil }
+            return ScannedComponent(
+                name: name,
+                info: parsedInfo,
+                verifiedBomURL: privateBomURL,
+                bomUnavailableReason: bomUnavailableReason
+            )
         }
 
         if let flat = inspectComponent(dirFD: rootFD, name: expandedSubdirName) {

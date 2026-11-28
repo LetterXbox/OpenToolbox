@@ -185,13 +185,15 @@ struct AppInspectorView: View {
                             }
                         }
 
-                        if !report.entitlements.isEmpty {
-                            Pane(L("Entitlements"), accessory: {
-                                Badge(text: L("\(report.entitlements.count)"), tint: .secondary)
-                                if let xml = report.entitlementsXML {
-                                    CopyButton(text: xml, label: L("Copy XML"))
-                                }
-                            }) {
+                        Pane(L("Entitlements"), accessory: {
+                            Badge(text: L("\(report.entitlements.count)"), tint: .secondary)
+                            if let xml = report.entitlementsXML, !report.entitlements.isEmpty {
+                                CopyButton(text: xml, label: L("Copy XML"))
+                            }
+                        }) {
+                            if report.entitlements.isEmpty {
+                                Text(L("No entitlements.")).foregroundStyle(.secondary)
+                            } else {
                                 if report.entitlements.count > 6 {
                                     TextField(L("Filter entitlements"), text: $entitlementQuery)
                                         .textFieldStyle(.roundedBorder)

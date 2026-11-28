@@ -186,7 +186,7 @@ struct SleepWakeDiagnosticsView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(entry.processName).fontWeight(.medium)
-                                        Text(L("PID \(entry.pid)"))
+                                        Text(L("PID \(String(entry.pid))"))
                                             .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
                                         Spacer()
@@ -255,7 +255,7 @@ struct SleepWakeDiagnosticsView: View {
                 Badge(text: L("\(displayedEvents.count)"), tint: .secondary)
             }) {
                 if displayedEvents.isEmpty {
-                    Text(L("No sleep or wake events found.")).foregroundStyle(.secondary)
+                    Text(L("No sleep or wake events found in recent power logs.")).foregroundStyle(.secondary)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
@@ -501,7 +501,7 @@ struct PortsAndLocksView: View {
             if case .loading(let url) = locksState { locksState = .cancelled(url) }
         }
         .confirmationDialog(
-            L("Quit \(pendingTermination?.command ?? "") (PID \(pendingTermination?.identity.pid ?? 0))?"),
+            L("Quit \(pendingTermination?.command ?? "") (PID \(String(pendingTermination?.identity.pid ?? 0)))?"),
             isPresented: Binding(
                 get: { pendingTermination != nil },
                 set: { if !$0 { pendingTermination = nil } }
@@ -568,7 +568,7 @@ struct PortsAndLocksView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(visible) { entry in
                                 HStack(spacing: 10) {
-                                    Text(":\(entry.port)")
+                                    Text(verbatim: ":\(entry.port)")
                                         .font(.headline.monospacedDigit())
                                         .frame(minWidth: 68, alignment: .leading)
                                     Badge(text: entry.networkProtocol, tint: entry.networkProtocol == "TCP" ? .blue : .purple)
@@ -578,7 +578,7 @@ struct PortsAndLocksView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
                                             Text(entry.command).fontWeight(.medium)
-                                            Text(L("PID \(entry.pid)"))
+                                            Text(L("PID \(String(entry.pid))"))
                                                 .font(.caption.monospaced())
                                                 .foregroundStyle(.secondary)
                                         }
@@ -705,7 +705,7 @@ struct PortsAndLocksView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
                                             Text(entry.command).fontWeight(.medium)
-                                            Text(L("PID \(entry.pid)"))
+                                            Text(L("PID \(String(entry.pid))"))
                                                 .font(.caption.monospaced())
                                                 .foregroundStyle(.secondary)
                                             Badge(text: entry.fd, tint: .secondary)

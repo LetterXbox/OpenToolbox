@@ -142,7 +142,7 @@ struct FileMetadataView: View {
             Button(L("Cancel"), role: .cancel) {}
         }
         .confirmationDialog(
-            L("Merge and remove \(cleanupState.scan?.appleDoubleFiles.count ?? 0) scanned AppleDouble (._*) files?"),
+            appleDoubleConfirmTitle(count: cleanupState.scan?.appleDoubleFiles.count ?? 0),
             isPresented: $confirmAppleDouble,
             titleVisibility: .visible
         ) {
@@ -152,7 +152,7 @@ struct FileMetadataView: View {
             Text(L("Sidecars that cannot be merged onto a matching file are preserved."))
         }
         .confirmationDialog(
-            L("Delete \(cleanupState.scan?.dsStoreFiles.count ?? 0) scanned .DS_Store files?"),
+            dsStoreConfirmTitle(count: cleanupState.scan?.dsStoreFiles.count ?? 0),
             isPresented: $confirmDSStore,
             titleVisibility: .visible
         ) {
@@ -583,7 +583,7 @@ struct FileMetadataView: View {
             case .success(let outcome):
                 let warningText = formatCleanupWarning(
                     summary: outcome.skipped > 0
-                        ? L("Merged and removed \(outcome.cleaned) AppleDouble files; kept \(outcome.skipped) unmergeable, conflicting, or changed files.")
+                        ? appleDoublePartialSummary(cleaned: outcome.cleaned, skipped: outcome.skipped)
                         : nil,
                     details: outcome.warnings
                 )
@@ -592,7 +592,7 @@ struct FileMetadataView: View {
                 } else {
                     scanCleanup(
                         scan.rootURL,
-                        preservingMessage: L("Merged and removed \(outcome.cleaned) AppleDouble files.")
+                        preservingMessage: appleDoubleCleanedSummary(cleaned: outcome.cleaned)
                     )
                 }
             case .failure(let error):
@@ -624,7 +624,7 @@ struct FileMetadataView: View {
             case .success(let outcome):
                 let warningText = formatCleanupWarning(
                     summary: outcome.skipped > 0
-                        ? L("Deleted \(outcome.cleaned) .DS_Store files; skipped \(outcome.skipped) changed or protected files.")
+                        ? dsStorePartialSummary(cleaned: outcome.cleaned, skipped: outcome.skipped)
                         : nil,
                     details: outcome.warnings
                 )
@@ -633,7 +633,7 @@ struct FileMetadataView: View {
                 } else {
                     scanCleanup(
                         scan.rootURL,
-                        preservingMessage: L("Deleted \(outcome.cleaned) .DS_Store files.")
+                        preservingMessage: dsStoreDeletedSummary(cleaned: outcome.cleaned)
                     )
                 }
             case .failure(let error):
@@ -645,5 +645,49 @@ struct FileMetadataView: View {
     private func formatCleanupWarning(summary: String?, details: [String]) -> String? {
         let parts = ([summary].compactMap { $0 }) + details
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+
+    private func appleDoubleConfirmTitle(count: Int) -> String {
+        count == 1
+            ? L("Merge and remove 1 scanned AppleDouble (._*) file?")
+            : L("Merge and remove \(count) scanned AppleDouble (._*) files?")
+    }
+
+    private func dsStoreConfirmTitle(count: Int) -> String {
+        count == 1
+            ? L("Delete 1 scanned .DS_Store file?")
+            : L("Delete \(count) scanned .DS_Store files?")
+    }
+
+    private func appleDoubleCleanedSummary(cleaned: Int) -> String {
+        cleaned == 1
+            ? L("Merged and removed 1 AppleDouble file.")
+            : L("Merged and removed \(cleaned) AppleDouble files.")
+    }
+
+    private func appleDoublePartialSummary(cleaned: Int, skipped: Int) -> String {
+        let cleanedText = cleaned == 1
+            ? L("Merged and removed 1 AppleDouble file")
+            : L("Merged and removed \(cleaned) AppleDouble files")
+        let skippedText = skipped == 1
+            ? L("kept 1 unmergeable, conflicting, or changed file.")
+            : L("kept \(skipped) unmergeable, conflicting, or changed files.")
+        return "\(cleanedText); \(skippedText)"
+    }
+
+    private func dsStoreDeletedSummary(cleaned: Int) -> String {
+        cleaned == 1
+            ? L("Deleted 1 .DS_Store file.")
+            : L("Deleted \(cleaned) .DS_Store files.")
+    }
+
+    private func dsStorePartialSummary(cleaned: Int, skipped: Int) -> String {
+        let cleanedText = cleaned == 1
+            ? L("Deleted 1 .DS_Store file")
+            : L("Deleted \(cleaned) .DS_Store files")
+        let skippedText = skipped == 1
+            ? L("skipped 1 changed or protected file.")
+            : L("skipped \(skipped) changed or protected files.")
+        return "\(cleanedText); \(skippedText)"
     }
 }

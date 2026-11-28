@@ -45,7 +45,7 @@ struct PlistToolView: View {
     var body: some View {
         ToolPage(tool: tool) {
             HStack {
-                Button(L("Open File…"), action: openFile)
+                Button(L("Choose File…"), action: openFile)
                     .disabled(isWorking)
                 if let loadedFileURL {
                     Text(loadedFileURL.lastPathComponent)
@@ -144,6 +144,7 @@ struct PlistToolView: View {
             }
 
             if let result {
+                let exportBlockedByNull = exportFormat != .json && !result.supportsPlistOutput
                 HStack {
                     Picker(L("Export format"), selection: $exportFormat) {
                         ForEach(PlistExportFormat.allCases) { item in
@@ -152,9 +153,22 @@ struct PlistToolView: View {
                     }
                     .fixedSize()
 
-                    Button(L("Export File")) { exportResult(result) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(exportFormat != .json && !result.supportsPlistOutput)
+                    if exportBlockedByNull {
+                        Button(L("Export File")) { exportResult(result) }
+                            .buttonStyle(.bordered)
+                            .disabled(true)
+                        if let nullPath = result.plistIncompatibilityPath {
+                            Label(
+                                L("Unavailable for property lists (null at \(nullPath))."),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        }
+                    } else {
+                        Button(L("Export File")) { exportResult(result) }
+                            .buttonStyle(.borderedProminent)
+                    }
 
                     Spacer()
 

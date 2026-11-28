@@ -135,11 +135,17 @@ struct FileResultsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     if outputs.count == results.count {
-                        Label(L("Saved \(outputs.count) files"), systemImage: "checkmark.circle.fill")
+                        let savedText = outputs.count == 1
+                            ? L("Saved 1 file")
+                            : L("Saved \(outputs.count) files")
+                        Label(savedText, systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                     } else {
+                        let partialText = results.count == 1
+                            ? L("Saved \(outputs.count) of 1 file")
+                            : L("Saved \(outputs.count) of \(results.count) files")
                         Label(
-                            L("Saved \(outputs.count) of \(results.count) files"),
+                            partialText,
                             systemImage: "exclamationmark.triangle.fill"
                         )
                         .foregroundStyle(.orange)

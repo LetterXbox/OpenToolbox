@@ -293,6 +293,10 @@ struct MacNativeBatch1Tests {
         #expect(try DefaultApps.normalizeScheme("HTTPS://example.com") == "https")
         #expect(try DefaultApps.normalizeScheme("mailto:") == "mailto")
         #expect(try DefaultApps.normalizeScheme("custom+app-1.0") == "custom+app-1.0")
+        #expect(DefaultAppTarget.urlScheme("http").displayLabel == "http://")
+        #expect(DefaultAppTarget.urlScheme("mailto").displayLabel == "mailto:")
+        #expect(DefaultAppTarget.urlScheme("tel").displayLabel == "tel:")
+        #expect(DefaultAppTarget.urlScheme("magnet").displayLabel == "magnet:")
         #expect(throws: DefaultAppsError.self) { try DefaultApps.normalizeScheme("123http") }
         #expect(throws: DefaultAppsError.self) { try DefaultApps.normalizeScheme("") }
         #expect(throws: DefaultAppsError.self) { try DefaultApps.normalizeScheme("bad scheme") }

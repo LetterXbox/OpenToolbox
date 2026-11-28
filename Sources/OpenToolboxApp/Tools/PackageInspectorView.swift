@@ -220,7 +220,12 @@ struct PackageInspectorView: View {
                             if component.bomUnavailableReason != nil {
                                 Badge(text: L("File list unavailable"), tint: .orange)
                             } else {
-                                Badge(text: L("\(matchingFiles.count) files"), tint: .blue)
+                                Badge(
+                                    text: matchingFiles.count == 1
+                                        ? L("1 file")
+                                        : L("\(matchingFiles.count) files"),
+                                    tint: .blue
+                                )
                             }
                         }) {
                             if let location = component.installLocation {

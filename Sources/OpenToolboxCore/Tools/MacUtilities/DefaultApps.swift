@@ -6,10 +6,15 @@ public enum DefaultAppTarget: Equatable, Hashable, Sendable {
     case fileExtension(String)
     case urlScheme(String)
 
+    private static let nonHierarchicalSchemes: Set<String> = [
+        "mailto", "tel", "sms", "facetime", "facetime-audio", "magnet", "urn", "data", "geo", "about",
+    ]
+
     public var displayLabel: String {
         switch self {
         case .fileExtension(let ext): ".\(ext)"
-        case .urlScheme(let scheme): "\(scheme)://"
+        case .urlScheme(let scheme):
+            Self.nonHierarchicalSchemes.contains(scheme.lowercased()) ? "\(scheme):" : "\(scheme)://"
         }
     }
 }

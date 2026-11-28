@@ -105,42 +105,30 @@ struct LocalNetworkView: View {
                         if report.resolvers.isEmpty {
                             Text(L("No DNS resolvers reported.")).foregroundStyle(.secondary)
                         } else {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(report.resolvers) { resolver in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 6) {
-                                            Text(L("Resolver #\(resolver.number)")).fontWeight(.medium)
-                                            Badge(
-                                                text: resolver.section == "Scoped" ? L("Scoped") : L("Standard"),
-                                                tint: resolver.section == "Scoped" ? .blue : .secondary
-                                            )
-                                            if let iface = resolver.interfaceName {
-                                                Badge(text: iface, tint: .secondary)
-                                            }
-                                            Spacer()
-                                            if !resolver.nameservers.isEmpty {
-                                                InlineCopyButton(text: resolver.nameservers.joined(separator: ", "))
-                                            }
-                                        }
-                                        if let domain = resolver.domain {
-                                            Text(L("Domain: \(domain)"))
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        if !resolver.nameservers.isEmpty {
-                                            Text(resolver.nameservers.joined(separator: ", "))
-                                                .font(.callout.monospaced())
-                                                .textSelection(.enabled)
-                                        }
-                                        if !resolver.searchDomains.isEmpty {
-                                            Text(L("Search: \(resolver.searchDomains.joined(separator: ", "))"))
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                                .textSelection(.enabled)
-                                        }
+                            let standardResolvers = report.resolvers.filter { $0.section != "Scoped" }
+                            let scopedResolvers = report.resolvers.filter { $0.section == "Scoped" }
+                            let showSectionHeaders = !standardResolvers.isEmpty && !scopedResolvers.isEmpty
+                            VStack(alignment: .leading, spacing: 10) {
+                                if !standardResolvers.isEmpty {
+                                    if showSectionHeaders {
+                                        Text(L("Standard"))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
                                     }
-                                    .padding(10)
-                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                                    ForEach(standardResolvers) { resolver in
+                                        resolverCard(resolver)
+                                    }
+                                }
+                                if !scopedResolvers.isEmpty {
+                                    if showSectionHeaders {
+                                        Text(L("Scoped"))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.top, 4)
+                                    }
+                                    ForEach(scopedResolvers) { resolver in
+                                        resolverCard(resolver)
+                                    }
                                 }
                             }
                         }
@@ -189,7 +177,7 @@ struct LocalNetworkView: View {
             Badge(text: L("\(discoveredServices.count)"), tint: discoveredServices.isEmpty ? .secondary : .green)
         }) {
             if !hasScannedBonjour {
-                Text(L("Click Scan Local Network to browse Bonjour services on your LAN."))
+                Text(L("Click Scan Local Network to browse Bonjour services on your LAN. macOS may prompt for Local Network permission."))
                     .foregroundStyle(.secondary)
             } else if discoveredServices.isEmpty {
                 Text(browseHandle != nil ? L("Scanning local network…") : L("No services found."))
@@ -219,6 +207,43 @@ struct LocalNetworkView: View {
                 }
             }
         }
+    }
+
+    private func resolverCard(_ resolver: DNSResolverInfo) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(L("Resolver #\(String(resolver.number))")).fontWeight(.medium)
+                Badge(
+                    text: resolver.section == "Scoped" ? L("Scoped") : L("Standard"),
+                    tint: resolver.section == "Scoped" ? .blue : .secondary
+                )
+                if let iface = resolver.interfaceName {
+                    Badge(text: iface, tint: .secondary)
+                }
+                Spacer()
+                if !resolver.nameservers.isEmpty {
+                    InlineCopyButton(text: resolver.nameservers.joined(separator: ", "))
+                }
+            }
+            if let domain = resolver.domain {
+                Text(L("Domain: \(domain)"))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if !resolver.nameservers.isEmpty {
+                Text(resolver.nameservers.joined(separator: ", "))
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+            }
+            if !resolver.searchDomains.isEmpty {
+                Text(L("Search: \(resolver.searchDomains.joined(separator: ", "))"))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func proxyRows(_ proxy: ProxyConfiguration) -> [(String, String?)] {

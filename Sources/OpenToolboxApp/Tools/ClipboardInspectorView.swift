@@ -39,8 +39,11 @@ struct ClipboardInspectorView: View {
                 Button(L("Clear Clipboard")) { clearClipboard() }
                     .disabled(snapshot.entries.isEmpty)
                 Spacer()
+                let typeCount = snapshot.entries.count == 1
+                    ? L("1 type")
+                    : L("\(snapshot.entries.count) types")
                 Badge(
-                    text: L("\(snapshot.entries.count) types · #\(snapshot.changeCount)"),
+                    text: "\(typeCount) · #\(String(snapshot.changeCount))",
                     tint: .secondary
                 )
             }

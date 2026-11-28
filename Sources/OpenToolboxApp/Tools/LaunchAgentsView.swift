@@ -161,7 +161,7 @@ struct LaunchAgentsView: View {
                     Badge(text: L("Duplicate Label"), tint: .orange)
                 }
                 if let pid = entry.runningPID {
-                    Badge(text: L("PID \(pid)"), tint: .green)
+                    Badge(text: L("PID \(String(pid))"), tint: .green)
                 } else if entry.isEffectivelyDisabled {
                     Badge(text: L("Disabled"), tint: .orange)
                 }
@@ -172,7 +172,7 @@ struct LaunchAgentsView: View {
                     Badge(text: L("Keep Alive"), tint: .secondary)
                 }
                 if let interval = entry.startIntervalSeconds {
-                    Badge(text: L("Every \(interval)s"), tint: .secondary)
+                    Badge(text: L("Every \(String(interval))s"), tint: .secondary)
                 }
                 Spacer()
                 Button(L("Show in Finder")) {
@@ -183,6 +183,9 @@ struct LaunchAgentsView: View {
                         pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
                     }
                     .disabled(isApplying || isLoading || !entry.canToggle)
+                } else {
+                    Badge(text: L("Read-only"), tint: .secondary)
+                        .help(L("System launch agents and daemons are read-only in OpenToolbox."))
                 }
             }
             if let command = entry.commandSummary {

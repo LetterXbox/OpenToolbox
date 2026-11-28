@@ -148,6 +148,7 @@ struct DetailView: View {
                         .opacity(isShown ? 1 : 0)
                         .allowsHitTesting(isShown)
                         .disabled(!isShown)
+                        .accessibilityElement(children: isShown ? .contain : .ignore)
                         .accessibilityHidden(!isShown)
                         .zIndex(isShown ? 1 : 0)
                         .layoutValue(key: DetailPageActiveKey.self, value: isShown)

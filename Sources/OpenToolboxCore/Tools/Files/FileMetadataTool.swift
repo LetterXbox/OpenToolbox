@@ -221,57 +221,76 @@ public enum FileMetadataTool {
 
     public static func scanCleanupFolder(at url: URL) throws -> FolderCleanupScan {
         let root = try validateCleanupRoot(url)
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
 
         var dsStore: [CleanupFileCandidate] = []
         var appleDouble: [CleanupFileCandidate] = []
         var skipped = 0
 
-        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: keys,
-            options: [.skipsPackageDescendants]
-        ) else {
-            return FolderCleanupScan(rootURL: root, dsStoreFiles: [], appleDoubleFiles: [], skippedEntries: 0)
+        let rootFD = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard rootFD >= 0 else {
+            throw posixError(errno, url: root)
         }
 
-        for case let itemURL as URL in enumerator {
-            let name = itemURL.lastPathComponent
-            let values = try? itemURL.resourceValues(forKeys: Set(keys))
-            if values?.isSymbolicLink == true {
-                enumerator.skipDescendants()
-                continue
-            }
-            guard name == ".DS_Store" || (name.hasPrefix("._") && name.count > 2) else { continue }
-
-            var st = stat()
-            guard lstat(itemURL.path, &st) == 0 else {
+        // POSIX readdir reports AppleDouble (._*) files that FileManager.enumerator may hide on APFS.
+        func walk(dirFD: Int32, dirURL: URL, relativePrefix: String) {
+            guard let dir = fdopendir(dirFD) else {
+                close(dirFD)
                 skipped += 1
-                continue
+                return
             }
-            guard (st.st_mode & S_IFMT) == S_IFREG else {
-                skipped += 1
-                continue
-            }
+            defer { closedir(dir) }
 
-            let relative = itemURL.path.hasPrefix(rootPrefix)
-                ? String(itemURL.path.dropFirst(rootPrefix.count))
-                : itemURL.lastPathComponent
-            let kind: CleanupFileKind = name == ".DS_Store" ? .dsStore : .appleDouble
-            let candidate = CleanupFileCandidate(
-                url: itemURL.standardizedFileURL,
-                relativePath: relative,
-                kind: kind,
-                sizeBytes: st.st_size,
-                identity: FileIdentity(st)
-            )
-            if kind == .dsStore {
-                dsStore.append(candidate)
-            } else {
-                appleDouble.append(candidate)
+            while let entryPtr = readdir(dir) {
+                var entry = entryPtr.pointee
+                let name = withUnsafePointer(to: &entry.d_name) { ptr in
+                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                        String(cString: $0)
+                    }
+                }
+                if name == "." || name == ".." { continue }
+
+                var st = stat()
+                guard fstatat(dirFD, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else {
+                    skipped += 1
+                    continue
+                }
+
+                let fileType = st.st_mode & S_IFMT
+                if fileType == S_IFLNK { continue }
+
+                let childURL = dirURL.appending(path: name, directoryHint: fileType == S_IFDIR ? .isDirectory : .notDirectory)
+                let relative = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+
+                if fileType == S_IFDIR {
+                    let childFD = openat(dirFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    if childFD >= 0 {
+                        walk(dirFD: childFD, dirURL: childURL, relativePrefix: relative)
+                    } else {
+                        skipped += 1
+                    }
+                    continue
+                }
+
+                guard fileType == S_IFREG else { continue }
+                guard name == ".DS_Store" || (name.hasPrefix("._") && name.count > 2) else { continue }
+
+                let kind: CleanupFileKind = name == ".DS_Store" ? .dsStore : .appleDouble
+                let candidate = CleanupFileCandidate(
+                    url: childURL.standardizedFileURL,
+                    relativePath: relative,
+                    kind: kind,
+                    sizeBytes: st.st_size,
+                    identity: FileIdentity(st)
+                )
+                if kind == .dsStore {
+                    dsStore.append(candidate)
+                } else {
+                    appleDouble.append(candidate)
+                }
             }
         }
+
+        walk(dirFD: rootFD, dirURL: root, relativePrefix: "")
 
         return FolderCleanupScan(
             rootURL: root,

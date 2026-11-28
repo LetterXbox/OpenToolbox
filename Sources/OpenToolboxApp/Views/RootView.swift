@@ -386,6 +386,10 @@ enum ToolViewRegistry {
         case "mac.eject": EjectDisksView(tool: tool)
         case "mac.quarantine": QuarantineHelperView(tool: tool)
         case "mac.hidden-settings": HiddenSettingsView(tool: tool)
+        case "mac.power-diagnostics": SleepWakeDiagnosticsView(tool: tool)
+        case "mac.ports-locks": PortsAndLocksView(tool: tool)
+        case "mac.default-apps": DefaultAppsView(tool: tool)
+        case "mac.app-inspector": AppInspectorView(tool: tool)
         default:
             ContentUnavailableView(
                 tool.localizedTitle,

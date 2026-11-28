@@ -39,3 +39,195 @@ public struct MountedVolume: Equatable, Identifiable, Sendable {
         }
     }
 }
+
+public struct UnmountedVolume: Equatable, Hashable, Identifiable, Sendable {
+    public let deviceIdentifier: String
+    public let name: String
+    public let sizeBytes: Int64?
+    public let content: String?
+    public let uuid: String?
+
+    public var id: String { deviceIdentifier }
+
+    public init(
+        deviceIdentifier: String,
+        name: String,
+        sizeBytes: Int64?,
+        content: String?,
+        uuid: String?
+    ) {
+        self.deviceIdentifier = deviceIdentifier
+        self.name = name
+        self.sizeBytes = sizeBytes
+        self.content = content
+        self.uuid = uuid
+    }
+}
+
+public enum DiskVolumeError: Error, Equatable, LocalizedError {
+    case invalidDeviceIdentifier(String)
+    case volumeChanged(String)
+    case invalidMountPoint(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDeviceIdentifier(let identifier):
+            coreLocalized("“\(identifier)” is not a valid partition identifier.")
+        case .volumeChanged(let name):
+            coreLocalized("“\(name)” changed since it was listed. Refresh and try again.")
+        case .invalidMountPoint(let path):
+            coreLocalized("“\(path)” cannot be unmounted safely.")
+        }
+    }
+}
+
+public enum DiskVolumeManager {
+    private static let diskutil = "/usr/sbin/diskutil"
+
+    private static let excludedPartitionContents: Set<String> = [
+        "EFI",
+        "Apple_APFS",
+        "Apple_APFS_ISC",
+        "Apple_APFS_Recovery",
+        "Apple_Boot",
+        "Apple_CoreStorage",
+        "Apple_Partition_Map",
+        "Apple_Free",
+        "GUID_partition_scheme",
+        "FDisk_partition_scheme",
+        "Microsoft Reserved",
+    ]
+
+    private static let excludedAPFSRoles: Set<String> = [
+        "System",
+        "Preboot",
+        "Recovery",
+        "VM",
+        "Update",
+        "xART",
+        "iSCPreboot",
+        "Hardware",
+        "Baseband",
+    ]
+
+    public static func isValidPartitionIdentifier(_ identifier: String) -> Bool {
+        guard identifier.hasPrefix("disk") else { return false }
+        let rest = identifier.dropFirst(4)
+        let components = rest.split(separator: "s", omittingEmptySubsequences: false)
+        guard components.count == 2 || components.count == 3 else { return false }
+        return components.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
+    }
+
+    public static func parseUnmountedExternalVolumes(_ plistData: Data) throws -> [UnmountedVolume] {
+        let raw = try PropertyListSerialization.propertyList(from: plistData, format: nil)
+        guard let root = raw as? [String: Any],
+              let disks = root["AllDisksAndPartitions"] as? [[String: Any]]
+        else {
+            return []
+        }
+
+        var results: [UnmountedVolume] = []
+        var seen: Set<String> = []
+
+        for disk in disks {
+            if let partitions = disk["Partitions"] as? [[String: Any]] {
+                for partition in partitions {
+                    guard let device = partition["DeviceIdentifier"] as? String,
+                          isValidPartitionIdentifier(device),
+                          seen.insert(device).inserted
+                    else { continue }
+
+                    let mountPoint = (partition["MountPoint"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard mountPoint == nil || mountPoint?.isEmpty == true else { continue }
+
+                    let content = partition["Content"] as? String
+                    if let content, excludedPartitionContents.contains(content) { continue }
+
+                    let rawName = (partition["VolumeName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = (rawName?.isEmpty == false) ? rawName! : device
+                    let size = (partition["Size"] as? NSNumber)?.int64Value
+                    let uuid = partition["VolumeUUID"] as? String
+
+                    results.append(UnmountedVolume(
+                        deviceIdentifier: device,
+                        name: name,
+                        sizeBytes: size,
+                        content: content,
+                        uuid: uuid
+                    ))
+                }
+            }
+
+            if let apfsVolumes = disk["APFSVolumes"] as? [[String: Any]] {
+                for volume in apfsVolumes {
+                    guard let device = volume["DeviceIdentifier"] as? String,
+                          isValidPartitionIdentifier(device),
+                          seen.insert(device).inserted
+                    else { continue }
+
+                    let mountPoint = (volume["MountPoint"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard mountPoint == nil || mountPoint?.isEmpty == true else { continue }
+
+                    if volume["OSInternal"] as? Bool == true { continue }
+                    if let roles = volume["Roles"] as? [String],
+                       roles.contains(where: { excludedAPFSRoles.contains($0) })
+                    {
+                        continue
+                    }
+
+                    let rawName = (volume["VolumeName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = (rawName?.isEmpty == false) ? rawName! : device
+                    let size = (volume["Size"] as? NSNumber)?.int64Value
+                    let uuid = volume["VolumeUUID"] as? String
+
+                    results.append(UnmountedVolume(
+                        deviceIdentifier: device,
+                        name: name,
+                        sizeBytes: size,
+                        content: "APFS",
+                        uuid: uuid
+                    ))
+                }
+            }
+        }
+
+        return results.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    @MainActor
+    public static func unmountedExternalVolumes() async throws -> [UnmountedVolume] {
+        let data = try await MacUtilityCommand.run(diskutil, arguments: ["list", "-plist", "external"])
+        return try parseUnmountedExternalVolumes(data)
+    }
+
+    @MainActor
+    public static func mount(_ volume: UnmountedVolume) async throws {
+        guard isValidPartitionIdentifier(volume.deviceIdentifier) else {
+            throw DiskVolumeError.invalidDeviceIdentifier(volume.deviceIdentifier)
+        }
+        let current = try await unmountedExternalVolumes()
+        guard let match = current.first(where: { $0.deviceIdentifier == volume.deviceIdentifier }),
+              match.uuid == volume.uuid
+        else {
+            throw DiskVolumeError.volumeChanged(volume.name)
+        }
+        _ = try await MacUtilityCommand.run(diskutil, arguments: ["mount", volume.deviceIdentifier])
+    }
+
+    @MainActor
+    public static func unmount(_ volume: MountedVolume) async throws {
+        let path = volume.url.path
+        guard path.hasPrefix("/"), path != "/" else {
+            throw DiskVolumeError.invalidMountPoint(path)
+        }
+        guard let current = MountedVolume.mounted().first(where: { $0.url == volume.url }),
+              current == volume,
+              !MountedVolume.ejectCandidates(from: [current]).isEmpty
+        else {
+            throw DiskVolumeError.volumeChanged(volume.name)
+        }
+        _ = try await MacUtilityCommand.run(diskutil, arguments: ["unmount", path])
+    }
+}

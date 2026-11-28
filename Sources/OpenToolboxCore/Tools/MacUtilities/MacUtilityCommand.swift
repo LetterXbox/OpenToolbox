@@ -2,8 +2,14 @@ import Foundation
 
 /// Runs a system command and drains both pipes concurrently so neither can stall the child.
 enum MacUtilityCommand {
+    struct Output: Sendable {
+        let status: Int32?
+        let stdout: Data
+        let stderr: Data
+    }
+
     @MainActor
-    static func run(_ executable: String, arguments: [String]) async throws -> Data {
+    static func execute(_ executable: String, arguments: [String]) async throws -> Output {
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
@@ -29,18 +35,24 @@ enum MacUtilityCommand {
             let status = await iterator.next()
             let (data, diagnostics) = try await (standardOutput, standardError)
             try Task.checkCancellation()
-            guard status == 0 else {
-                let detail = String(decoding: diagnostics, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                throw CommandError(
-                    command: URL(fileURLWithPath: executable).lastPathComponent, status: status, detail: detail
-                )
-            }
-            return data
+            return Output(status: status, stdout: data, stderr: diagnostics)
         } onCancel: {
             Task { @MainActor in
                 if process.isRunning { process.terminate() }
             }
         }
+    }
+
+    @MainActor
+    static func run(_ executable: String, arguments: [String]) async throws -> Data {
+        let result = try await execute(executable, arguments: arguments)
+        guard result.status == 0 else {
+            let detail = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CommandError(
+                command: URL(fileURLWithPath: executable).lastPathComponent, status: result.status, detail: detail
+            )
+        }
+        return result.stdout
     }
 
     private static func read(_ handle: FileHandle) async throws -> Data {

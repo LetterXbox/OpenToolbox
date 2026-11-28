@@ -246,8 +246,8 @@ public enum ToolCatalog {
             symbolName: "internaldrive", keywords: ["disk", "drive", "ssd", "speed", "benchmark", "read", "write"]),
         ToolDescriptor(
             id: "mac.eject", category: .macUtilities,
-            title: "Eject All Disks", summary: "Eject every external and disk-image volume.",
-            symbolName: "eject", keywords: ["eject", "unmount", "disk", "volume"]),
+            title: "Disks & Volumes", summary: "Eject, unmount, and remount external and disk-image volumes.",
+            symbolName: "eject", keywords: ["eject", "eject all", "unmount", "mount", "remount", "disk", "volume", "drive"]),
         ToolDescriptor(
             id: "mac.quarantine", category: .macUtilities,
             title: "Quarantine Helper", summary: "Inspect and clear the quarantine flag on downloaded files.",
@@ -264,6 +264,22 @@ public enum ToolCatalog {
             id: "mac.permissions", category: .macUtilities,
             title: "Reset Permissions", summary: "Reset the privacy permissions an app has been given or denied.",
             symbolName: "hand.raised", keywords: ["permissions", "privacy", "tcc", "tccutil", "camera", "microphone", "screen recording", "reset"]),
+        ToolDescriptor(
+            id: "mac.power-diagnostics", category: .macUtilities,
+            title: "Sleep & Wake Diagnostics", summary: "See what is preventing sleep and inspect recent wake history.",
+            symbolName: "moon.zzz", keywords: ["sleep", "wake", "darkwake", "pmset", "assertions", "power", "battery", "drain"]),
+        ToolDescriptor(
+            id: "mac.ports-locks", category: .macUtilities,
+            title: "Ports & File Locks", summary: "Find listening network ports and processes holding files or volumes open.",
+            symbolName: "network", keywords: ["ports", "lsof", "tcp", "udp", "listen", "lock", "in use", "eject", "process", "pid"]),
+        ToolDescriptor(
+            id: "mac.default-apps", category: .macUtilities,
+            title: "Default Apps", summary: "View and change default applications for file types and URL schemes.",
+            symbolName: "app.badge.checkmark", keywords: ["default", "apps", "file association", "handler", "uti", "extension", "url", "scheme", "browser", "mailto"]),
+        ToolDescriptor(
+            id: "mac.app-inspector", category: .macUtilities,
+            title: "App Inspector", summary: "Inspect app architectures, code signatures, Gatekeeper status, and entitlements.",
+            symbolName: "checkmark.seal", keywords: ["codesign", "spctl", "lipo", "notarization", "signature", "entitlements", "universal", "arm64", "intel", "gatekeeper"]),
     ]
 
     // MARK: - Media

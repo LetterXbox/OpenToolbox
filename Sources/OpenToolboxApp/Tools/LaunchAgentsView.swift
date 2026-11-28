@@ -34,6 +34,7 @@ struct LaunchAgentsView: View {
     @State private var isLoading = false
     @State private var isApplying = false
     @State private var message: String?
+    @State private var warning: String?
     @State private var error: String?
     @State private var pendingToggle: PendingToggle?
     @State private var loadTask: Task<Void, Never>?
@@ -76,6 +77,12 @@ struct LaunchAgentsView: View {
 
             if let message {
                 Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
+            }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
+                    .textSelection(.enabled)
             }
             if let error {
                 ErrorMessage(text: error)
@@ -128,11 +135,19 @@ struct LaunchAgentsView: View {
             }
             Button(L("Cancel"), role: .cancel) {}
         } message: { change in
-            Text(
-                change.enable
-                    ? L("Enables and loads this user launch agent.")
-                    : L("Disables and unloads this user launch agent.")
-            )
+            if let command = change.entry.commandSummary {
+                Text(
+                    change.enable
+                        ? L("Enables and loads \(command).")
+                        : L("Disables and unloads \(command).")
+                )
+            } else {
+                Text(
+                    change.enable
+                        ? L("Enables and loads this user launch agent.")
+                        : L("Disables and unloads this user launch agent.")
+                )
+            }
         }
         .reportsActivity(isLoading || isApplying)
     }
@@ -142,6 +157,9 @@ struct LaunchAgentsView: View {
             HStack(spacing: 8) {
                 Text(entry.label).fontWeight(.medium).textSelection(.enabled)
                 Badge(text: entry.domain.localizedTitle, tint: entry.domain == .userAgent ? .blue : .secondary)
+                if entry.hasDuplicateLabel {
+                    Badge(text: L("Duplicate Label"), tint: .orange)
+                }
                 if let pid = entry.runningPID {
                     Badge(text: L("PID \(pid)"), tint: .green)
                 } else if entry.isEffectivelyDisabled {
@@ -164,7 +182,7 @@ struct LaunchAgentsView: View {
                     Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
                         pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
                     }
-                    .disabled(isApplying || isLoading)
+                    .disabled(isApplying || isLoading || !entry.canToggle)
                 }
             }
             if let command = entry.commandSummary {
@@ -184,12 +202,18 @@ struct LaunchAgentsView: View {
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func refresh() {
+    private func refresh(
+        preservingMessage: String? = nil,
+        preservingWarning: String? = nil,
+        preservingError: String? = nil
+    ) {
         loadTask?.cancel()
         let requestID = UUID()
         loadRequestID = requestID
         isLoading = true
-        error = nil
+        message = preservingMessage
+        warning = preservingWarning
+        error = preservingError
         pendingToggle = nil
         loadTask = Task {
             defer {
@@ -207,17 +231,20 @@ struct LaunchAgentsView: View {
         guard !isApplying else { return }
         isApplying = true
         message = nil
+        warning = nil
         error = nil
         Task {
             defer { isApplying = false }
             do {
-                try await LaunchAgents.setEnabled(change.enable, for: change.entry)
-                message = change.enable
-                    ? L("Enabled \(change.entry.label).")
-                    : L("Disabled \(change.entry.label).")
-                refresh()
+                let outcome = try await LaunchAgents.setEnabled(change.enable, for: change.entry)
+                switch outcome {
+                case .completed(let text):
+                    refresh(preservingMessage: text)
+                case .partial(let text):
+                    refresh(preservingWarning: text)
+                }
             } catch {
-                self.error = error.localizedDescription
+                refresh(preservingError: error.localizedDescription)
             }
         }
     }

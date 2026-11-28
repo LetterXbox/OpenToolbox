@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct PackageComponentInfo: Equatable, Hashable, Identifiable, Sendable {
@@ -83,6 +84,7 @@ public enum PackageInspectorError: Error, Equatable, LocalizedError {
 public enum PackageInspector {
     private static let pkgutil = "/usr/sbin/pkgutil"
     private static let lsbom = "/usr/bin/lsbom"
+    private static let maxMetadataReadBytes = 2 * 1024 * 1024
 
     public static func isValidReceiptID(_ id: String) -> Bool {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_@+"))
@@ -90,6 +92,12 @@ public enum PackageInspector {
             && !id.hasPrefix("-")
             && id.count <= 255
             && id.unicodeScalars.allSatisfy { $0.isASCII && allowed.contains($0) }
+    }
+
+    private struct ScannedComponent: Sendable {
+        let name: String
+        let info: ParsedPackageInfo?
+        let verifiedBomURL: URL?
     }
 
     @MainActor
@@ -110,27 +118,24 @@ public enum PackageInspector {
         // pkgutil --expand reads only package metadata and Bom archives without running scripts or extracting payloads.
         _ = try await MacUtilityCommand.run(pkgutil, arguments: ["--expand", standardized.path, expandedDir.path])
 
-        let componentDirs = findComponentDirectories(under: expandedDir)
+        let scanned = await Task.detached(priority: .userInitiated) {
+            scanExpandedComponents(expandedDir: expandedDir, stagingRoot: stagingRoot)
+        }.value
+
         var components: [PackageComponentInfo] = []
-
-        for dir in componentDirs {
-            let infoURL = dir.appending(path: "PackageInfo", directoryHint: .notDirectory)
-            let bomURL = dir.appending(path: "Bom", directoryHint: .notDirectory)
-
-            let parsedInfo = (try? Data(contentsOf: infoURL)).flatMap(parsePackageInfoXML)
+        for item in scanned {
             var files: [String] = []
-            if FileManager.default.fileExists(atPath: bomURL.path) {
+            if let bomURL = item.verifiedBomURL {
                 let bomData = try await MacUtilityCommand.run(lsbom, arguments: ["-s", bomURL.path])
                 files = parseLsbomOutput(String(decoding: bomData, as: UTF8.self))
             }
-
-            let identifier = parsedInfo?.identifier ?? dir.lastPathComponent
+            let identifier = item.info?.identifier ?? item.name
             components.append(PackageComponentInfo(
                 identifier: identifier,
-                version: parsedInfo?.version,
-                installLocation: parsedInfo?.installLocation,
-                payloadFileCount: parsedInfo?.payloadFileCount,
-                payloadKB: parsedInfo?.payloadKB,
+                version: item.info?.version,
+                installLocation: item.info?.installLocation,
+                payloadFileCount: item.info?.payloadFileCount,
+                payloadKB: item.info?.payloadKB,
                 files: files
             ))
         }
@@ -146,9 +151,7 @@ public enum PackageInspector {
     @MainActor
     public static func listInstalledReceipts() async throws -> [String] {
         let data = try await MacUtilityCommand.run(pkgutil, arguments: ["--pkgs"])
-        return String(decoding: data, as: UTF8.self)
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        return splitLinesPreservingSpaces(String(decoding: data, as: UTF8.self))
             .filter { !$0.isEmpty }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -191,8 +194,7 @@ public enum PackageInspector {
     }
 
     public static func parseLsbomOutput(_ output: String) -> [String] {
-        output.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        splitLinesPreservingSpaces(output)
             .filter { !$0.isEmpty && $0 != "." }
             .map { path in
                 if path.hasPrefix("./") {
@@ -213,10 +215,7 @@ public enum PackageInspector {
         let location = dict?["install-location"] as? String
         let installTime = (dict?["install-time"] as? NSNumber)?.doubleValue
         let date = installTime.map { Date(timeIntervalSince1970: $0) }
-        let files = filesOutput
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let files = splitLinesPreservingSpaces(filesOutput).filter { !$0.isEmpty }
 
         return InstalledReceiptDetails(
             packageID: packageID,
@@ -228,22 +227,104 @@ public enum PackageInspector {
         )
     }
 
-    private static func findComponentDirectories(under expandedDir: URL) -> [URL] {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: expandedDir.appending(path: "PackageInfo").path)
-            || fm.fileExists(atPath: expandedDir.appending(path: "Bom").path)
-        {
-            return [expandedDir]
+    private static func splitLinesPreservingSpaces(_ text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { raw in
+            if raw.last == "\r" {
+                return String(raw.dropLast())
+            }
+            return String(raw)
         }
-        guard let children = try? fm.contentsOfDirectory(
-            at: expandedDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
+    }
 
-        return children.filter { child in
-            fm.fileExists(atPath: child.appending(path: "PackageInfo").path)
-                || fm.fileExists(atPath: child.appending(path: "Bom").path)
+    static func scanExpandedComponents(expandedDir: URL, stagingRoot: URL) -> [ScannedComponent] {
+        let resolvedRoot = stagingRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        let rootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+
+        let rootFD = open(expandedDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard rootFD >= 0 else { return [] }
+
+        func inspectComponent(dirFD: Int32, dirURL: URL, name: String) -> ScannedComponent? {
+            let infoData = readRegularChild(named: "PackageInfo", in: dirFD, maxBytes: maxMetadataReadBytes)
+            let parsedInfo = infoData.flatMap(parsePackageInfoXML)
+
+            var bomURL: URL?
+            var bomStat = stat()
+            if fstatat(dirFD, "Bom", &bomStat, AT_SYMLINK_NOFOLLOW) == 0,
+               (bomStat.st_mode & S_IFMT) == S_IFREG
+            {
+                let candidate = dirURL.appending(path: "Bom", directoryHint: .notDirectory)
+                let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath().path
+                if resolved.hasPrefix(rootPrefix) {
+                    bomURL = candidate
+                }
+            }
+
+            guard parsedInfo != nil || bomURL != nil else { return nil }
+            return ScannedComponent(name: name, info: parsedInfo, verifiedBomURL: bomURL)
+        }
+
+        if let flat = inspectComponent(dirFD: rootFD, dirURL: expandedDir, name: expandedDir.lastPathComponent) {
+            close(rootFD)
+            return [flat]
+        }
+
+        guard let dir = fdopendir(rootFD) else {
+            close(rootFD)
+            return []
+        }
+        defer { closedir(dir) }
+
+        var results: [ScannedComponent] = []
+        while let entryPtr = readdir(dir) {
+            var entry = entryPtr.pointee
+            let name = withUnsafePointer(to: &entry.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                    String(cString: $0)
+                }
+            }
+            if name == "." || name == ".." { continue }
+
+            let childFD = openat(rootFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard childFD >= 0 else { continue }
+            defer { close(childFD) }
+
+            let childURL = expandedDir.appending(path: name, directoryHint: .isDirectory)
+            let resolvedChild = childURL.standardizedFileURL.resolvingSymlinksInPath().path
+            guard resolvedChild.hasPrefix(rootPrefix) else { continue }
+
+            if let component = inspectComponent(dirFD: childFD, dirURL: childURL, name: name) {
+                results.append(component)
+            }
+        }
+        return results
+    }
+
+    private static func readRegularChild(named name: String, in dirFD: Int32, maxBytes: Int) -> Data? {
+        let fd = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size <= maxBytes
+        else { return nil }
+
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress, raw.count)
+            }
+            if count > 0 {
+                if data.count + count > maxBytes { return nil }
+                data.append(buffer, count: count)
+            } else if count == 0 {
+                return data
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
         }
     }
 }

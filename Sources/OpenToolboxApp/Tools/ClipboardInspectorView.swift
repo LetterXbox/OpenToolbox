@@ -18,14 +18,16 @@ struct ClipboardInspectorView: View {
         }
     }
 
-    @State private var snapshot = ClipboardSnapshot(changeCount: 0, itemCount: 0, representations: [], plainText: nil)
+    @State private var snapshot = ClipboardSnapshot(changeCount: 0, itemCount: 0, entries: [], hasPlainText: false)
     @State private var selectedID: String?
     @State private var previewMode: PreviewMode = .text
+    @State private var loadedPreview: ClipboardPayloadPreview?
     @State private var previewImage: CGImage?
     @State private var message: String?
+    @State private var warning: String?
 
-    private var selectedRepresentation: ClipboardRepresentation? {
-        snapshot.representations.first { $0.id == selectedID }
+    private var selectedEntry: ClipboardTypeEntry? {
+        snapshot.entries.first { $0.id == selectedID }
     }
 
     var body: some View {
@@ -33,12 +35,12 @@ struct ClipboardInspectorView: View {
             HStack {
                 Button(L("Refresh"), systemImage: "arrow.clockwise") { refresh() }
                 Button(L("Strip Formatting")) { stripFormatting() }
-                    .disabled(snapshot.plainText == nil)
+                    .disabled(!snapshot.hasPlainText)
                 Button(L("Clear Clipboard")) { clearClipboard() }
-                    .disabled(snapshot.representations.isEmpty)
+                    .disabled(snapshot.entries.isEmpty)
                 Spacer()
                 Badge(
-                    text: L("\(snapshot.representations.count) types · #\(snapshot.changeCount)"),
+                    text: L("\(snapshot.entries.count) types · #\(snapshot.changeCount)"),
                     tint: .secondary
                 )
             }
@@ -46,38 +48,43 @@ struct ClipboardInspectorView: View {
             if let message {
                 Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
             }
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
+            }
 
-            if snapshot.representations.isEmpty {
+            if snapshot.entries.isEmpty {
                 ContentUnavailableView(
                     L("Clipboard is empty"),
                     systemImage: "doc.on.clipboard"
                 )
             } else {
                 HSplitView {
-                    List(snapshot.representations, selection: $selectedID) { rep in
+                    List(snapshot.entries, selection: $selectedID) { entry in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(rep.typeIdentifier)
+                            Text(entry.typeIdentifier)
                                 .font(.callout.monospaced())
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            HStack {
-                                Text(rep.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(rep.byteCount), countStyle: .file))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(entry.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .tag(rep.id)
+                        .tag(entry.id)
                     }
                     .frame(minWidth: 230, idealWidth: 280)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        if let rep = selectedRepresentation {
-                            Pane(rep.typeIdentifier, accessory: {
-                                if rep.textPreview != nil && !rep.isImage {
+                        if let entry = selectedEntry, let preview = loadedPreview {
+                            Pane(entry.typeIdentifier, accessory: {
+                                Badge(
+                                    text: ByteCountFormatter.string(
+                                        fromByteCount: Int64(preview.byteCount), countStyle: .file
+                                    ),
+                                    tint: .secondary
+                                )
+                                if preview.textPreview != nil && !entry.isImage {
                                     Picker(L("Format"), selection: $previewMode) {
                                         ForEach(PreviewMode.allCases) { mode in
                                             Text(mode.title).tag(mode)
@@ -87,22 +94,22 @@ struct ClipboardInspectorView: View {
                                     .labelsHidden()
                                     .frame(width: 110)
                                 }
-                                if let text = rep.textPreview, previewMode == .text {
+                                if let text = preview.textPreview, previewMode == .text {
                                     CopyButton(text: text)
                                 } else {
-                                    CopyButton(text: rep.hexPreview)
+                                    CopyButton(text: preview.hexPreview)
                                 }
                             }) {
-                                if rep.isImage, let previewImage {
+                                if entry.isImage, let previewImage {
                                     ImagePreview(image: previewImage)
                                         .frame(maxWidth: .infinity, maxHeight: 320)
-                                } else if previewMode == .text, let text = rep.textPreview {
+                                } else if previewMode == .text, let text = preview.textPreview {
                                     CodeOutput(text: text)
                                 } else {
-                                    CodeOutput(text: rep.hexPreview, placeholder: L("Empty payload"))
+                                    CodeOutput(text: preview.hexPreview, placeholder: L("Empty payload"))
                                 }
-                                if rep.isTruncated {
-                                    Text(L("Preview truncated for large payload (\(rep.byteCount.formatted()) bytes)."))
+                                if preview.isTruncated {
+                                    Text(L("Preview truncated for large payload (\(preview.byteCount.formatted()) bytes)."))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -120,36 +127,58 @@ struct ClipboardInspectorView: View {
             }
         }
         .onAppear { refresh() }
-        .onChange(of: selectedID) { loadImageForSelection() }
+        .onChange(of: selectedID) { loadSelectedPreview() }
     }
 
-    private func refresh() {
-        message = nil
+    private func refresh(preservingWarning: String? = nil, preservingMessage: String? = nil) {
+        message = preservingMessage
+        warning = preservingWarning
         snapshot = ClipboardInspector.capture()
-        if selectedID == nil || !snapshot.representations.contains(where: { $0.id == selectedID }) {
-            selectedID = snapshot.representations.first?.id
+        if selectedID == nil || !snapshot.entries.contains(where: { $0.id == selectedID }) {
+            selectedID = snapshot.entries.first?.id
         }
-        loadImageForSelection()
+        loadSelectedPreview()
     }
 
-    private func loadImageForSelection() {
-        guard let rep = selectedRepresentation, rep.isImage else {
+    private func loadSelectedPreview() {
+        guard let entry = selectedEntry else {
+            loadedPreview = nil
             previewImage = nil
             return
         }
-        previewImage = ClipboardInspector.image(for: rep)
+        switch ClipboardInspector.loadPreview(for: entry, expectedChangeCount: snapshot.changeCount) {
+        case .loaded(let preview, let image):
+            loadedPreview = preview
+            previewImage = image
+        case .clipboardChanged:
+            loadedPreview = nil
+            previewImage = nil
+            refresh(preservingWarning: L("Clipboard changed in another app. Showing updated contents."))
+        case .unavailable:
+            loadedPreview = nil
+            previewImage = nil
+        }
     }
 
     private func stripFormatting() {
-        if ClipboardInspector.stripFormattingToPlainText() {
-            refresh()
-            message = L("Replaced clipboard with plain text.")
+        switch ClipboardInspector.stripFormattingToPlainText(expectedChangeCount: snapshot.changeCount) {
+        case .succeeded:
+            refresh(preservingMessage: L("Replaced clipboard with plain text."))
+        case .clipboardChanged:
+            refresh(preservingWarning: L("Clipboard changed in another app. Review the updated contents and click again."))
+        case .noPlainText:
+            refresh(preservingWarning: L("The current clipboard item has no plain text representation."))
         }
     }
 
     private func clearClipboard() {
-        ClipboardInspector.clear()
-        refresh()
-        message = L("Cleared clipboard.")
+        switch ClipboardInspector.clear(expectedChangeCount: snapshot.changeCount) {
+        case .succeeded:
+            refresh(preservingMessage: L("Cleared clipboard."))
+        case .clipboardChanged:
+            refresh(preservingWarning: L("Clipboard changed in another app. Review the updated contents and click again."))
+        case .noPlainText:
+            break
+        }
     }
 }

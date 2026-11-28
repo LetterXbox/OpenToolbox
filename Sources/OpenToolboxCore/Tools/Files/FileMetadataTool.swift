@@ -67,6 +67,7 @@ public struct CleanupFileCandidate: Equatable, Hashable, Identifiable, Sendable 
     public let relativePath: String
     public let kind: CleanupFileKind
     public let sizeBytes: Int64
+    fileprivate let relativeComponents: [String]
     fileprivate let identity: FileIdentity
 
     public var id: URL { url }
@@ -82,8 +83,19 @@ public struct FolderCleanupScan: Equatable, Sendable {
     public let dsStoreFiles: [CleanupFileCandidate]
     public let appleDoubleFiles: [CleanupFileCandidate]
     public let skippedEntries: Int
+    fileprivate let rootIdentity: FileIdentity
 
     public var totalCount: Int { dsStoreFiles.count + appleDoubleFiles.count }
+}
+
+public struct CleanupActionOutcome: Equatable, Sendable {
+    public let cleaned: Int
+    public let skipped: Int
+
+    public init(cleaned: Int, skipped: Int) {
+        self.cleaned = cleaned
+        self.skipped = skipped
+    }
 }
 
 public enum FileMetadataError: Error, Equatable, LocalizedError {
@@ -91,6 +103,7 @@ public enum FileMetadataError: Error, Equatable, LocalizedError {
     case notADirectory(String)
     case symlinkRefused(String)
     case attributeChanged(String)
+    case rootFolderChanged(String)
 
     public var errorDescription: String? {
         switch self {
@@ -102,13 +115,15 @@ public enum FileMetadataError: Error, Equatable, LocalizedError {
             coreLocalized("“\(path)” is a symbolic link and was skipped for safety.")
         case .attributeChanged(let name):
             coreLocalized("“\(name)” changed on disk since it was inspected. Refresh and try again.")
+        case .rootFolderChanged(let path):
+            coreLocalized("“\(path)” changed since it was scanned. Rescan and try again.")
         }
     }
 }
 
 public enum FileMetadataTool {
     private static let mdls = "/usr/bin/mdls"
-    private static let dotClean = "/usr/sbin/dot_clean"
+    private static let maxAppleDoubleReadBytes = 16 * 1024 * 1024
 
     public static func inspect(at url: URL) throws -> FileMetadataInspection {
         let standardized = url.standardizedFileURL
@@ -193,7 +208,10 @@ public enum FileMetadataTool {
         }
     }
 
-    public static func validateCleanupRoot(_ url: URL, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+    public static func validateCleanupRoot(
+        _ url: URL,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws -> URL {
         let standardized = url.standardizedFileURL
         var info = stat()
         guard lstat(standardized.path, &info) == 0 else {
@@ -230,9 +248,16 @@ public enum FileMetadataTool {
         guard rootFD >= 0 else {
             throw posixError(errno, url: root)
         }
+        var rootStat = stat()
+        guard fstat(rootFD, &rootStat) == 0 else {
+            let code = errno
+            close(rootFD)
+            throw posixError(code, url: root)
+        }
+        let rootIdentity = FileIdentity(rootStat)
 
         // POSIX readdir reports AppleDouble (._*) files that FileManager.enumerator may hide on APFS.
-        func walk(dirFD: Int32, dirURL: URL, relativePrefix: String) {
+        func walk(dirFD: Int32, dirURL: URL, components: [String]) {
             guard let dir = fdopendir(dirFD) else {
                 close(dirFD)
                 skipped += 1
@@ -258,13 +283,13 @@ public enum FileMetadataTool {
                 let fileType = st.st_mode & S_IFMT
                 if fileType == S_IFLNK { continue }
 
+                let childComponents = components + [name]
                 let childURL = dirURL.appending(path: name, directoryHint: fileType == S_IFDIR ? .isDirectory : .notDirectory)
-                let relative = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
 
                 if fileType == S_IFDIR {
                     let childFD = openat(dirFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                     if childFD >= 0 {
-                        walk(dirFD: childFD, dirURL: childURL, relativePrefix: relative)
+                        walk(dirFD: childFD, dirURL: childURL, components: childComponents)
                     } else {
                         skipped += 1
                     }
@@ -277,9 +302,10 @@ public enum FileMetadataTool {
                 let kind: CleanupFileKind = name == ".DS_Store" ? .dsStore : .appleDouble
                 let candidate = CleanupFileCandidate(
                     url: childURL.standardizedFileURL,
-                    relativePath: relative,
+                    relativePath: childComponents.joined(separator: "/"),
                     kind: kind,
                     sizeBytes: st.st_size,
+                    relativeComponents: childComponents,
                     identity: FileIdentity(st)
                 )
                 if kind == .dsStore {
@@ -290,49 +316,324 @@ public enum FileMetadataTool {
             }
         }
 
-        walk(dirFD: rootFD, dirURL: root, relativePrefix: "")
+        walk(dirFD: rootFD, dirURL: root, components: [])
 
         return FolderCleanupScan(
             rootURL: root,
             dsStoreFiles: dsStore.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending },
             appleDoubleFiles: appleDouble.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending },
-            skippedEntries: skipped
+            skippedEntries: skipped,
+            rootIdentity: rootIdentity
         )
     }
 
-    @MainActor
-    public static func runDotClean(at url: URL) async throws {
-        let root = try validateCleanupRoot(url)
-        _ = try await MacUtilityCommand.run(dotClean, arguments: ["-m", root.path])
-    }
+    public static func mergeAndCleanAppleDoubleFiles(from scan: FolderCleanupScan) throws -> CleanupActionOutcome {
+        let rootFD = try openVerifiedRoot(for: scan)
+        defer { close(rootFD) }
 
-    public static func removeDSStoreFiles(from scan: FolderCleanupScan) -> (removed: Int, failed: Int) {
-        var removed = 0
-        var failed = 0
-        for item in scan.dsStoreFiles where item.url.lastPathComponent == ".DS_Store" {
-            let parent = item.url.deletingLastPathComponent()
-            let parentFD = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard parentFD >= 0 else {
-                failed += 1
+        var cleaned = 0
+        var skipped = 0
+
+        for item in scan.appleDoubleFiles {
+            guard let fileName = item.relativeComponents.last,
+                  fileName.hasPrefix("._"),
+                  fileName.count > 2
+            else {
+                skipped += 1
+                continue
+            }
+            let companionName = String(fileName.dropFirst(2))
+            guard let parentFD = openAnchoredParent(of: item.relativeComponents, under: rootFD) else {
+                skipped += 1
                 continue
             }
             defer { close(parentFD) }
 
-            var st = stat()
-            guard fstatat(parentFD, ".DS_Store", &st, AT_SYMLINK_NOFOLLOW) == 0,
-                  (st.st_mode & S_IFMT) == S_IFREG,
-                  FileIdentity(st) == item.identity
-            else {
-                failed += 1
-                continue
-            }
-            if unlinkat(parentFD, ".DS_Store", 0) == 0 {
-                removed += 1
+            let merged = mergeAndRemoveAppleDouble(
+                sidecarName: fileName,
+                companionName: companionName,
+                expectedIdentity: item.identity,
+                in: parentFD
+            )
+            if merged {
+                cleaned += 1
             } else {
-                failed += 1
+                skipped += 1
             }
         }
-        return (removed, failed)
+
+        return CleanupActionOutcome(cleaned: cleaned, skipped: skipped)
+    }
+
+    public static func removeDSStoreFiles(from scan: FolderCleanupScan) throws -> CleanupActionOutcome {
+        let rootFD = try openVerifiedRoot(for: scan)
+        defer { close(rootFD) }
+
+        var cleaned = 0
+        var skipped = 0
+
+        for item in scan.dsStoreFiles {
+            guard item.relativeComponents.last == ".DS_Store",
+                  let parentFD = openAnchoredParent(of: item.relativeComponents, under: rootFD)
+            else {
+                skipped += 1
+                continue
+            }
+            defer { close(parentFD) }
+
+            if stageVerifyAndUnlink(name: ".DS_Store", expectedIdentity: item.identity, in: parentFD) {
+                cleaned += 1
+            } else {
+                skipped += 1
+            }
+        }
+
+        return CleanupActionOutcome(cleaned: cleaned, skipped: skipped)
+    }
+
+    private static func openVerifiedRoot(for scan: FolderCleanupScan) throws -> Int32 {
+        _ = try validateCleanupRoot(scan.rootURL)
+        let fd = open(scan.rootURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw posixError(errno, url: scan.rootURL)
+        }
+        var st = stat()
+        guard fstat(fd, &st) == 0, FileIdentity(st) == scan.rootIdentity else {
+            close(fd)
+            throw FileMetadataError.rootFolderChanged(scan.rootURL.path)
+        }
+        return fd
+    }
+
+    private static func openAnchoredParent(of components: [String], under rootFD: Int32) -> Int32? {
+        guard !components.isEmpty else { return nil }
+        var currentFD = dup(rootFD)
+        guard currentFD >= 0 else { return nil }
+        let directoryComponents = components.dropLast()
+        for component in directoryComponents {
+            guard !component.isEmpty, component != ".", component != ".." else {
+                close(currentFD)
+                return nil
+            }
+            let nextFD = openat(currentFD, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            close(currentFD)
+            guard nextFD >= 0 else { return nil }
+            currentFD = nextFD
+        }
+        return currentFD
+    }
+
+    private static func stageVerifyAndUnlink(name: String, expectedIdentity: FileIdentity, in parentFD: Int32) -> Bool {
+        var pre = stat()
+        guard fstatat(parentFD, name, &pre, AT_SYMLINK_NOFOLLOW) == 0,
+              (pre.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(pre) == expectedIdentity
+        else { return false }
+
+        let staged = ".opentoolbox-clean-\(UUID().uuidString)"
+        guard renameatx_np(parentFD, name, parentFD, staged, UInt32(RENAME_EXCL)) == 0 else {
+            return false
+        }
+
+        var moved = stat()
+        guard fstatat(parentFD, staged, &moved, AT_SYMLINK_NOFOLLOW) == 0,
+              (moved.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(moved) == expectedIdentity
+        else {
+            _ = renameatx_np(parentFD, staged, parentFD, name, UInt32(RENAME_EXCL))
+            return false
+        }
+
+        if unlinkat(parentFD, staged, 0) == 0 {
+            return true
+        }
+        _ = renameatx_np(parentFD, staged, parentFD, name, UInt32(RENAME_EXCL))
+        return false
+    }
+
+    private static func mergeAndRemoveAppleDouble(
+        sidecarName: String,
+        companionName: String,
+        expectedIdentity: FileIdentity,
+        in parentFD: Int32
+    ) -> Bool {
+        var pre = stat()
+        guard fstatat(parentFD, sidecarName, &pre, AT_SYMLINK_NOFOLLOW) == 0,
+              (pre.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(pre) == expectedIdentity
+        else { return false }
+
+        let companionFD = openat(parentFD, companionName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard companionFD >= 0 else { return false }
+        defer { close(companionFD) }
+
+        let staged = ".opentoolbox-ad-\(UUID().uuidString)"
+        guard renameatx_np(parentFD, sidecarName, parentFD, staged, UInt32(RENAME_EXCL)) == 0 else {
+            return false
+        }
+
+        func restore() -> Bool {
+            _ = renameatx_np(parentFD, staged, parentFD, sidecarName, UInt32(RENAME_EXCL))
+            return false
+        }
+
+        let sidecarFD = openat(parentFD, staged, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard sidecarFD >= 0 else { return restore() }
+        var moved = stat()
+        let statOK = fstat(sidecarFD, &moved) == 0
+        guard statOK,
+              (moved.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(moved) == expectedIdentity,
+              moved.st_size <= maxAppleDoubleReadBytes,
+              let sidecarData = readRegularFD(sidecarFD, maxBytes: maxAppleDoubleReadBytes)
+        else {
+            close(sidecarFD)
+            return restore()
+        }
+        close(sidecarFD)
+
+        guard let parsed = parseAppleDouble(sidecarData) else {
+            return restore()
+        }
+
+        if let finderInfo = parsed.finderInfo {
+            let rc = finderInfo.withUnsafeBytes {
+                fsetxattr(companionFD, "com.apple.FinderInfo", $0.baseAddress, $0.count, 0, 0)
+            }
+            if rc != 0 { return restore() }
+        }
+        if let resourceFork = parsed.resourceFork, !resourceFork.isEmpty {
+            let rc = resourceFork.withUnsafeBytes {
+                fsetxattr(companionFD, "com.apple.ResourceFork", $0.baseAddress, $0.count, 0, 0)
+            }
+            if rc != 0 { return restore() }
+        }
+        for (attrName, attrValue) in parsed.extendedAttributes {
+            let rc = attrValue.withUnsafeBytes {
+                fsetxattr(companionFD, attrName, $0.baseAddress, $0.count, 0, 0)
+            }
+            if rc != 0 { return restore() }
+        }
+
+        if unlinkat(parentFD, staged, 0) == 0 {
+            return true
+        }
+        return restore()
+    }
+
+    struct ParsedAppleDouble: Equatable, Sendable {
+        let finderInfo: Data?
+        let resourceFork: Data?
+        let extendedAttributes: [(String, Data)]
+
+        static func == (lhs: ParsedAppleDouble, rhs: ParsedAppleDouble) -> Bool {
+            lhs.finderInfo == rhs.finderInfo
+                && lhs.resourceFork == rhs.resourceFork
+                && lhs.extendedAttributes.count == rhs.extendedAttributes.count
+                && zip(lhs.extendedAttributes, rhs.extendedAttributes).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+        }
+    }
+
+    static func parseAppleDouble(_ data: Data) -> ParsedAppleDouble? {
+        guard data.count >= 26 else { return nil }
+        let magic = readUInt32BE(data, at: 0)
+        let version = readUInt32BE(data, at: 4)
+        guard magic == 0x0005_1607, version == 0x0002_0000 else { return nil }
+
+        let entryCount = Int(readUInt16BE(data, at: 24))
+        guard entryCount >= 0, 26 + entryCount * 12 <= data.count else { return nil }
+
+        var finderInfo: Data?
+        var resourceFork: Data?
+        var attrs: [(String, Data)] = []
+
+        for index in 0..<entryCount {
+            let base = 26 + index * 12
+            let entryID = readUInt32BE(data, at: base)
+            let offset = Int(readUInt32BE(data, at: base + 4))
+            let length = Int(readUInt32BE(data, at: base + 8))
+            guard offset >= 0, length >= 0, offset + length <= data.count else { return nil }
+            let slice = data[offset..<(offset + length)]
+
+            if entryID == 2 {
+                resourceFork = Data(slice)
+            } else if entryID == 9 {
+                if slice.count >= 32 {
+                    let info = Data(slice.prefix(32))
+                    if info.contains(where: { $0 != 0 }) {
+                        finderInfo = info
+                    }
+                }
+                if slice.count >= 38 + 36 {
+                    let attrOffset = offset + 34
+                    if attrOffset + 36 <= data.count, readUInt32BE(data, at: attrOffset) == 0x4154_5452 {
+                        guard let parsedAttrs = parseEmbeddedAttrBlock(data, headerOffset: attrOffset) else {
+                            return nil
+                        }
+                        attrs.append(contentsOf: parsedAttrs)
+                    }
+                }
+            }
+        }
+
+        return ParsedAppleDouble(finderInfo: finderInfo, resourceFork: resourceFork, extendedAttributes: attrs)
+    }
+
+    private static func parseEmbeddedAttrBlock(_ data: Data, headerOffset: Int) -> [(String, Data)]? {
+        guard headerOffset + 36 <= data.count else { return nil }
+        let numAttrs = Int(readUInt16BE(data, at: headerOffset + 34))
+        var cursor = headerOffset + 36
+        var result: [(String, Data)] = []
+
+        for _ in 0..<numAttrs {
+            guard cursor + 11 <= data.count else { return nil }
+            let attrOffset = Int(readUInt32BE(data, at: cursor))
+            let attrLength = Int(readUInt32BE(data, at: cursor + 4))
+            let nameLen = Int(data[cursor + 10])
+            let nameStart = cursor + 11
+            guard nameLen > 0, nameStart + nameLen <= data.count else { return nil }
+            guard attrOffset >= 0, attrLength >= 0, attrOffset + attrLength <= data.count else { return nil }
+            let rawName = data[nameStart..<(nameStart + nameLen)]
+            let trimmedName = rawName.last == 0 ? rawName.dropLast() : rawName
+            let name = String(decoding: trimmedName, as: UTF8.self)
+            guard !name.isEmpty else { return nil }
+            result.append((name, Data(data[attrOffset..<(attrOffset + attrLength)])))
+            let entrySize = 11 + nameLen
+            let padded = (entrySize + 3) & ~3
+            cursor += padded
+        }
+        return result
+    }
+
+    private static func readUInt16BE(_ data: Data, at offset: Int) -> UInt16 {
+        (UInt16(data[offset]) << 8) | UInt16(data[offset + 1])
+    }
+
+    private static func readUInt32BE(_ data: Data, at offset: Int) -> UInt32 {
+        (UInt32(data[offset]) << 24)
+            | (UInt32(data[offset + 1]) << 16)
+            | (UInt32(data[offset + 2]) << 8)
+            | UInt32(data[offset + 3])
+    }
+
+    private static func readRegularFD(_ fd: Int32, maxBytes: Int) -> Data? {
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress, raw.count)
+            }
+            if count > 0 {
+                if result.count + count > maxBytes { return nil }
+                result.append(buffer, count: count)
+            } else if count == 0 {
+                return result
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
+        }
     }
 
     public static func formatAttributePreview(_ data: Data) -> String {
@@ -355,10 +656,8 @@ public enum FileMetadataTool {
         return data.count > 32 ? "\(sample) …" : sample
     }
 
-    private static func describeValue(_ value: Any?) -> String {
+    static func describeValue(_ value: Any?) -> String {
         switch value {
-        case let flag as Bool:
-            return flag ? "true" : "false"
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 return number.boolValue ? "true" : "false"

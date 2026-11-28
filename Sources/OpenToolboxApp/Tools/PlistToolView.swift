@@ -22,23 +22,31 @@ struct PlistToolView: View {
 
     @State private var rawInput = ""
     @State private var loadedFileURL: URL?
-    @State private var loadedData: Data?
+    @State private var loadedByteCount: Int?
+    @State private var isProgrammaticEdit = false
     @State private var result: PlistConversionResult?
     @State private var outputMode: OutputViewMode = .xml
     @State private var exportFormat: PlistExportFormat = .xml
     @State private var exportedURL: URL?
     @State private var error: String?
+    @State private var isWorking = false
     @State private var isTargeted = false
+    @State private var convertTask: Task<Void, Never>?
+    @State private var convertRequestID = UUID()
 
     private var displayedOutput: String {
         guard let result else { return "" }
-        return outputMode == .xml ? result.xmlString : result.jsonString
+        if outputMode == .xml {
+            return result.xmlString ?? ""
+        }
+        return result.jsonString
     }
 
     var body: some View {
         ToolPage(tool: tool) {
             HStack {
                 Button(L("Open File…"), action: openFile)
+                    .disabled(isWorking)
                 if let loadedFileURL {
                     Text(loadedFileURL.lastPathComponent)
                         .font(.callout.monospaced())
@@ -49,16 +57,25 @@ struct PlistToolView: View {
                 if let result {
                     Badge(text: result.detectedFormat.localizedTitle, tint: .blue)
                 }
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                }
                 Spacer()
                 Button(L("Clear")) {
-                    rawInput = ""
+                    convertTask?.cancel()
+                    convertRequestID = UUID()
+                    if !rawInput.isEmpty {
+                        isProgrammaticEdit = true
+                        rawInput = ""
+                    }
                     loadedFileURL = nil
-                    loadedData = nil
+                    loadedByteCount = nil
                     result = nil
                     exportedURL = nil
                     error = nil
+                    isWorking = false
                 }
-                .disabled(rawInput.isEmpty && loadedData == nil)
+                .disabled(rawInput.isEmpty && loadedByteCount == nil)
             }
 
             HSplitView {
@@ -69,7 +86,7 @@ struct PlistToolView: View {
                                 .font(.largeTitle)
                                 .foregroundStyle(.secondary)
                             Text(loadedFileURL.lastPathComponent).fontWeight(.medium)
-                            Text(L("Binary property list loaded (\(loadedData?.count ?? 0) bytes)."))
+                            Text(L("Binary property list loaded (\((loadedByteCount ?? 0).formatted()) bytes)."))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -92,7 +109,23 @@ struct PlistToolView: View {
                     .frame(width: 120)
                     CopyButton(text: displayedOutput)
                 }) {
-                    CodeOutput(text: displayedOutput, placeholder: L("XML or JSON output appears here"))
+                    if outputMode == .xml, let nullPath = result?.plistIncompatibilityPath {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(
+                                L("Property lists cannot store null (found at \(nullPath))."),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(.orange)
+                            Text(L("Switch to JSON to view or export this document without losing data."))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        CodeOutput(text: displayedOutput, placeholder: L("XML or JSON output appears here"))
+                    }
                 }
                 .padding(.leading, 8)
             }
@@ -110,7 +143,7 @@ struct PlistToolView: View {
                 ErrorMessage(text: error)
             }
 
-            if result != nil {
+            if let result {
                 HStack {
                     Picker(L("Export format"), selection: $exportFormat) {
                         ForEach(PlistExportFormat.allCases) { item in
@@ -119,8 +152,9 @@ struct PlistToolView: View {
                     }
                     .fixedSize()
 
-                    Button(L("Export File")) { exportResult() }
+                    Button(L("Export File")) { exportResult(result) }
                         .buttonStyle(.borderedProminent)
+                        .disabled(exportFormat != .json && !result.supportsPlistOutput)
 
                     Spacer()
 
@@ -135,12 +169,20 @@ struct PlistToolView: View {
             }
         }
         .onChange(of: rawInput) {
-            if loadedFileURL != nil, result?.detectedFormat != .binary {
-                loadedFileURL = nil
-                loadedData = nil
+            if isProgrammaticEdit {
+                isProgrammaticEdit = false
+                return
             }
-            convertTypedInput()
+            loadedFileURL = nil
+            loadedByteCount = nil
+            scheduleTypedConversion(rawInput)
         }
+        .onDisappear {
+            convertRequestID = UUID()
+            convertTask?.cancel()
+            isWorking = false
+        }
+        .reportsActivity(isWorking)
     }
 
     private func openFile() {
@@ -154,53 +196,97 @@ struct PlistToolView: View {
     }
 
     private func loadFile(_ url: URL) {
+        convertTask?.cancel()
+        let requestID = UUID()
+        convertRequestID = requestID
+        isWorking = true
         exportedURL = nil
         error = nil
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let data = try Data(contentsOf: url)
-            let converted = try PlistTool.convert(data)
-            loadedFileURL = url.standardizedFileURL
-            loadedData = data
-            result = converted
-            if converted.detectedFormat != .binary, let text = String(data: data, encoding: .utf8) {
-                rawInput = text
-            } else {
-                rawInput = ""
+
+        convertTask = Task {
+            defer {
+                if convertRequestID == requestID { isWorking = false }
             }
-        } catch {
-            result = nil
-            self.error = error.localizedDescription
+            let outcome: Result<(Data, PlistConversionResult), any Error> = await runOffMain {
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                return Result {
+                    let data = try Data(contentsOf: url)
+                    let converted = try PlistTool.convert(data)
+                    return (data, converted)
+                }
+            }
+            guard convertRequestID == requestID else { return }
+
+            switch outcome {
+            case .success(let (data, converted)):
+                loadedFileURL = url.standardizedFileURL
+                loadedByteCount = data.count
+                result = converted
+                if !converted.supportsPlistOutput {
+                    outputMode = .json
+                    exportFormat = .json
+                }
+                let nextText: String
+                if converted.detectedFormat != .binary, let text = String(data: data, encoding: .utf8) {
+                    nextText = text
+                } else {
+                    nextText = ""
+                }
+                if nextText != rawInput {
+                    isProgrammaticEdit = true
+                    rawInput = nextText
+                }
+            case .failure(let failure):
+                result = nil
+                self.error = failure.localizedDescription
+            }
         }
     }
 
-    private func convertTypedInput() {
+    private func scheduleTypedConversion(_ text: String) {
+        convertTask?.cancel()
+        let requestID = UUID()
+        convertRequestID = requestID
         exportedURL = nil
-        if rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if loadedData == nil {
-                result = nil
-                error = nil
-            }
+
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result = nil
+            error = nil
+            isWorking = false
             return
         }
-        do {
-            result = try PlistTool.convert(Data(rawInput.utf8))
-            error = nil
-        } catch {
-            result = nil
-            self.error = error.localizedDescription
+
+        isWorking = true
+        convertTask = Task {
+            defer {
+                if convertRequestID == requestID { isWorking = false }
+            }
+            guard await debounce() else { return }
+            let outcome = await runOffMain { Result { try PlistTool.convert(Data(text.utf8)) } }
+            guard convertRequestID == requestID else { return }
+            switch outcome {
+            case .success(let converted):
+                result = converted
+                error = nil
+                if !converted.supportsPlistOutput {
+                    outputMode = .json
+                    exportFormat = .json
+                }
+            case .failure(let failure):
+                result = nil
+                error = failure.localizedDescription
+            }
         }
     }
 
-    private func exportResult() {
-        guard let result else { return }
+    private func exportResult(_ converted: PlistConversionResult) {
         let baseName = loadedFileURL.map {
             ($0.lastPathComponent as NSString).deletingPathExtension
         } ?? "converted"
         do {
             exportedURL = try PlistTool.export(
-                result,
+                converted,
                 as: exportFormat,
                 preferredBaseName: baseName,
                 output: model.outputDirectory

@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -35,9 +36,16 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
     public let launchctlDisabledOverride: Bool?
     public let runningPID: Int32?
     public let lastExitStatus: Int32?
+    public let hasDuplicateLabel: Bool
+    fileprivate let plistDigest: Data
+    fileprivate let fileIdentity: FileIdentity?
 
     public var isEffectivelyDisabled: Bool {
         launchctlDisabledOverride ?? plistDisabled
+    }
+
+    public var canToggle: Bool {
+        domain.isManageableWithoutAdmin && !hasDuplicateLabel && fileIdentity != nil
     }
 
     public var commandSummary: String? {
@@ -47,7 +55,7 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
         return program
     }
 
-    public init(
+    init(
         id: String,
         label: String,
         domain: LaunchAgentDomain,
@@ -60,7 +68,10 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
         plistDisabled: Bool,
         launchctlDisabledOverride: Bool?,
         runningPID: Int32?,
-        lastExitStatus: Int32?
+        lastExitStatus: Int32?,
+        hasDuplicateLabel: Bool,
+        plistDigest: Data,
+        fileIdentity: FileIdentity?
     ) {
         self.id = id
         self.label = label
@@ -75,6 +86,9 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
         self.launchctlDisabledOverride = launchctlDisabledOverride
         self.runningPID = runningPID
         self.lastExitStatus = lastExitStatus
+        self.hasDuplicateLabel = hasDuplicateLabel
+        self.plistDigest = plistDigest
+        self.fileIdentity = fileIdentity
     }
 }
 
@@ -88,11 +102,18 @@ public struct LaunchctlProcessState: Equatable, Hashable, Sendable {
     }
 }
 
+public enum LaunchAgentToggleOutcome: Equatable, Sendable {
+    case completed(String)
+    case partial(String)
+}
+
 public enum LaunchAgentsError: Error, Equatable, LocalizedError {
     case readOnlyDomain(String)
     case invalidLabel(String)
     case plistNotInUserDomain(String)
     case plistChanged(String)
+    case ambiguousLabel(String)
+    case symlinkRefused(String)
 
     public var errorDescription: String? {
         switch self {
@@ -104,12 +125,17 @@ public enum LaunchAgentsError: Error, Equatable, LocalizedError {
             coreLocalized("“\(path)” is not inside ~/Library/LaunchAgents.")
         case .plistChanged(let label):
             coreLocalized("“\(label)” changed on disk since it was listed. Refresh and try again.")
+        case .ambiguousLabel(let label):
+            coreLocalized("“\(label)” is declared by another launch agent or loaded from a different plist.")
+        case .symlinkRefused(let path):
+            coreLocalized("“\(path)” is a symbolic link and cannot be modified here.")
         }
     }
 }
 
 public enum LaunchAgents {
     private static let launchctl = "/bin/launchctl"
+    private static let maxPlistBytes = 2 * 1024 * 1024
 
     public static func isValidLabel(_ label: String) -> Bool {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_@"))
@@ -137,7 +163,7 @@ public enum LaunchAgents {
         ]
 
         return await Task.detached(priority: .userInitiated) {
-            var entries: [LaunchAgentEntry] = []
+            var rawEntries: [LaunchAgentEntry] = []
             for (domain, directory) in directories {
                 guard let urls = try? FileManager.default.contentsOfDirectory(
                     at: directory,
@@ -146,19 +172,49 @@ public enum LaunchAgents {
                 ) else { continue }
 
                 for url in urls where url.pathExtension.lowercased() == "plist" {
-                    guard let data = try? Data(contentsOf: url),
+                    guard let (data, identity) = readRegularFileNoFollow(at: url, maxBytes: maxPlistBytes),
                           let entry = parsePlist(
                               data,
                               url: url,
                               domain: domain,
                               disabledOverrides: domain == .userAgent ? disabledMap : [:],
-                              liveStates: domain == .userAgent ? liveMap : [:]
+                              liveStates: domain == .userAgent ? liveMap : [:],
+                              fileIdentity: identity
                           )
                     else { continue }
-                    entries.append(entry)
+                    rawEntries.append(entry)
                 }
             }
-            return entries.sorted {
+
+            var userLabelCounts: [String: Int] = [:]
+            for entry in rawEntries where entry.domain == .userAgent {
+                userLabelCounts[entry.label, default: 0] += 1
+            }
+
+            let finalized = rawEntries.map { entry -> LaunchAgentEntry in
+                let duplicate = entry.domain == .userAgent && (userLabelCounts[entry.label] ?? 0) > 1
+                guard duplicate else { return entry }
+                return LaunchAgentEntry(
+                    id: entry.id,
+                    label: entry.label,
+                    domain: entry.domain,
+                    plistURL: entry.plistURL,
+                    program: entry.program,
+                    arguments: entry.arguments,
+                    runAtLoad: entry.runAtLoad,
+                    keepAlive: entry.keepAlive,
+                    startIntervalSeconds: entry.startIntervalSeconds,
+                    plistDisabled: entry.plistDisabled,
+                    launchctlDisabledOverride: entry.launchctlDisabledOverride,
+                    runningPID: entry.runningPID,
+                    lastExitStatus: entry.lastExitStatus,
+                    hasDuplicateLabel: true,
+                    plistDigest: entry.plistDigest,
+                    fileIdentity: entry.fileIdentity
+                )
+            }
+
+            return finalized.sorted {
                 if $0.domain != $1.domain {
                     return domainOrder($0.domain) < domainOrder($1.domain)
                 }
@@ -176,33 +232,53 @@ public enum LaunchAgents {
     }
 
     @MainActor
-    public static func setEnabled(_ enabled: Bool, for entry: LaunchAgentEntry) async throws {
+    public static func setEnabled(_ enabled: Bool, for entry: LaunchAgentEntry) async throws -> LaunchAgentToggleOutcome {
         try verifyManageableUserAgent(entry)
         let uid = getuid()
         let target = "gui/\(uid)/\(entry.label)"
+
+        let loadedPath = await loadedJobPlistPath(target: target)
+        if let loadedPath {
+            let resolvedLoaded = URL(fileURLWithPath: loadedPath).standardizedFileURL.resolvingSymlinksInPath().path
+            let resolvedEntry = entry.plistURL.standardizedFileURL.resolvingSymlinksInPath().path
+            if resolvedLoaded != resolvedEntry {
+                throw LaunchAgentsError.ambiguousLabel(entry.label)
+            }
+        }
+
         if enabled {
             _ = try await MacUtilityCommand.run(launchctl, arguments: ["enable", target])
+            try verifyManageableUserAgent(entry)
             let bootstrap = try await MacUtilityCommand.execute(
                 launchctl, arguments: ["bootstrap", "gui/\(uid)", entry.plistURL.path]
             )
-            // Status 37 (EALREADY) or 5 when already bootstrapped is harmless after enabling.
-            if bootstrap.status != 0 && bootstrap.status != 37 {
-                let live = (try? await readLaunchctlList()) ?? [:]
-                if live[entry.label] == nil {
-                    let detail = String(decoding: bootstrap.stderr, as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !detail.isEmpty {
-                        throw NSError(
-                            domain: "OpenToolbox.LaunchAgents",
-                            code: Int(bootstrap.status ?? -1),
-                            userInfo: [NSLocalizedDescriptionKey: detail]
-                        )
-                    }
-                }
+            if bootstrap.status == 0 {
+                return .completed(coreLocalized("Enabled and loaded \(entry.label)."))
             }
+            let live = (try? await readLaunchctlList()) ?? [:]
+            if bootstrap.status == 37 && live[entry.label] != nil {
+                return .completed(coreLocalized("Enabled \(entry.label) (already loaded)."))
+            }
+            let detail = String(decoding: bootstrap.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = detail.isEmpty
+                ? coreLocalized("launchctl bootstrap exited with status \(bootstrap.status ?? -1).")
+                : detail
+            return .partial(coreLocalized("Enabled \(entry.label) for future launches, but loading failed: \(reason)"))
         } else {
             _ = try await MacUtilityCommand.run(launchctl, arguments: ["disable", target])
-            _ = try await MacUtilityCommand.execute(launchctl, arguments: ["bootout", target])
+            let bootout = try await MacUtilityCommand.execute(launchctl, arguments: ["bootout", target])
+            if bootout.status == 0 {
+                return .completed(coreLocalized("Disabled and unloaded \(entry.label)."))
+            }
+            let live = (try? await readLaunchctlList()) ?? [:]
+            if live[entry.label] == nil {
+                return .completed(coreLocalized("Disabled \(entry.label)."))
+            }
+            let detail = String(decoding: bootout.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = detail.isEmpty
+                ? coreLocalized("launchctl bootout exited with status \(bootout.status ?? -1).")
+                : detail
+            return .partial(coreLocalized("Disabled \(entry.label) for future launches, but it is still loaded: \(reason)"))
         }
     }
 
@@ -213,21 +289,72 @@ public enum LaunchAgents {
         guard entry.domain.isManageableWithoutAdmin else {
             throw LaunchAgentsError.readOnlyDomain(entry.label)
         }
+        guard !entry.hasDuplicateLabel else {
+            throw LaunchAgentsError.ambiguousLabel(entry.label)
+        }
         guard isValidLabel(entry.label) else {
             throw LaunchAgentsError.invalidLabel(entry.label)
         }
+        guard let expectedIdentity = entry.fileIdentity else {
+            throw LaunchAgentsError.plistChanged(entry.label)
+        }
+
         let resolvedDir = userDirectory.standardizedFileURL.resolvingSymlinksInPath().path
-        let resolvedFile = entry.plistURL.standardizedFileURL.resolvingSymlinksInPath().path
-        let prefix = resolvedDir.hasSuffix("/") ? resolvedDir : resolvedDir + "/"
-        guard resolvedFile.hasPrefix(prefix) else {
+        let parentPath = entry.plistURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        guard parentPath == resolvedDir else {
             throw LaunchAgentsError.plistNotInUserDomain(entry.plistURL.path)
         }
-        guard let data = try? Data(contentsOf: entry.plistURL),
-              let reparsed = parsePlist(data, url: entry.plistURL, domain: .userAgent),
-              reparsed.label == entry.label
+
+        var st = stat()
+        guard lstat(entry.plistURL.path, &st) == 0 else {
+            throw LaunchAgentsError.plistChanged(entry.label)
+        }
+        if (st.st_mode & S_IFMT) == S_IFLNK {
+            throw LaunchAgentsError.symlinkRefused(entry.plistURL.path)
+        }
+
+        guard let (liveData, liveIdentity) = readRegularFileNoFollow(at: entry.plistURL, maxBytes: maxPlistBytes),
+              liveIdentity == expectedIdentity,
+              Data(SHA256.hash(data: liveData)) == entry.plistDigest
         else {
             throw LaunchAgentsError.plistChanged(entry.label)
         }
+
+        let siblingURLs = (try? FileManager.default.contentsOfDirectory(
+            at: userDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        var matchingFiles = 0
+        for sibling in siblingURLs where sibling.pathExtension.lowercased() == "plist" {
+            guard let (data, _) = readRegularFileNoFollow(at: sibling, maxBytes: maxPlistBytes),
+                  let parsed = parsePlist(data, url: sibling, domain: .userAgent),
+                  parsed.label == entry.label
+            else { continue }
+            matchingFiles += 1
+            if matchingFiles > 1 {
+                throw LaunchAgentsError.ambiguousLabel(entry.label)
+            }
+        }
+    }
+
+    @MainActor
+    private static func loadedJobPlistPath(target: String) async -> String? {
+        guard let result = try? await MacUtilityCommand.execute(launchctl, arguments: ["print", target]),
+              result.status == 0
+        else { return nil }
+        return parseLaunchctlPrintPath(String(decoding: result.stdout, as: UTF8.self))
+    }
+
+    static func parseLaunchctlPrintPath(_ output: String) -> String? {
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("path = ") {
+                let path = String(trimmed.dropFirst("path = ".count)).trimmingCharacters(in: .whitespaces)
+                if !path.isEmpty { return path }
+            }
+        }
+        return nil
     }
 
     @MainActor
@@ -242,12 +369,13 @@ public enum LaunchAgents {
         return parseLaunchctlList(String(decoding: data, as: UTF8.self))
     }
 
-    public static func parsePlist(
+    static func parsePlist(
         _ data: Data,
         url: URL,
         domain: LaunchAgentDomain,
         disabledOverrides: [String: Bool] = [:],
-        liveStates: [String: LaunchctlProcessState] = [:]
+        liveStates: [String: LaunchctlProcessState] = [:],
+        fileIdentity: FileIdentity? = nil
     ) -> LaunchAgentEntry? {
         guard let raw = try? PropertyListSerialization.propertyList(from: data, format: nil),
               let dict = raw as? [String: Any],
@@ -285,8 +413,39 @@ public enum LaunchAgents {
             plistDisabled: plistDisabled,
             launchctlDisabledOverride: disabledOverrides[label],
             runningPID: live?.pid,
-            lastExitStatus: live?.lastExitStatus
+            lastExitStatus: live?.lastExitStatus,
+            hasDuplicateLabel: false,
+            plistDigest: Data(SHA256.hash(data: data)),
+            fileIdentity: fileIdentity
         )
+    }
+
+    static func readRegularFileNoFollow(at url: URL, maxBytes: Int) -> (Data, FileIdentity)? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size <= maxBytes
+        else { return nil }
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress, raw.count)
+            }
+            if count > 0 {
+                if result.count + count > maxBytes { return nil }
+                result.append(buffer, count: count)
+            } else if count == 0 {
+                return (result, FileIdentity(st))
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
+        }
     }
 
     public static func parsePrintDisabled(_ output: String) -> [String: Bool] {

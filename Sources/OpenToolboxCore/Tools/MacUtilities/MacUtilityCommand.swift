@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Runs a system command and drains both pipes concurrently so neither can stall the child.
@@ -6,6 +7,7 @@ enum MacUtilityCommand {
         let status: Int32?
         let stdout: Data
         let stderr: Data
+        let stdinWriteError: Int32?
     }
 
     @MainActor
@@ -27,23 +29,26 @@ enum MacUtilityCommand {
 
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            try process.run()
+            do {
+                try process.run()
+            } catch {
+                if let inputPipe {
+                    try? inputPipe.fileHandleForWriting.close()
+                }
+                statusContinuation.finish()
+                throw error
+            }
             let outputReader = output.fileHandleForReading
             let errorReader = errors.fileHandleForReading
             async let standardOutput = read(outputReader)
             async let standardError = read(errorReader)
-            if let standardInput, let inputPipe {
-                let writer = inputPipe.fileHandleForWriting
-                await Task.detached(priority: .userInitiated) {
-                    try? writer.write(contentsOf: standardInput)
-                    try? writer.close()
-                }.value
-            }
+            async let stdinError = writeStandardInput(standardInput, to: inputPipe?.fileHandleForWriting)
+
             var iterator = statuses.makeAsyncIterator()
             let status = await iterator.next()
-            let (data, diagnostics) = try await (standardOutput, standardError)
+            let (data, diagnostics, writeErr) = try await (standardOutput, standardError, stdinError)
             try Task.checkCancellation()
-            return Output(status: status, stdout: data, stderr: diagnostics)
+            return Output(status: status, stdout: data, stderr: diagnostics, stdinWriteError: writeErr)
         } onCancel: {
             Task { @MainActor in
                 if process.isRunning { process.terminate() }
@@ -54,13 +59,47 @@ enum MacUtilityCommand {
     @MainActor
     static func run(_ executable: String, arguments: [String], standardInput: Data? = nil) async throws -> Data {
         let result = try await execute(executable, arguments: arguments, standardInput: standardInput)
+        let commandName = URL(fileURLWithPath: executable).lastPathComponent
         guard result.status == 0 else {
             let detail = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CommandError(command: commandName, status: result.status, detail: detail)
+        }
+        if let writeErr = result.stdinWriteError {
             throw CommandError(
-                command: URL(fileURLWithPath: executable).lastPathComponent, status: result.status, detail: detail
+                command: commandName,
+                status: result.status,
+                detail: coreLocalized("Could not deliver standard input to \(commandName) (error \(writeErr)).")
             )
         }
         return result.stdout
+    }
+
+    private static func writeStandardInput(_ data: Data?, to handle: FileHandle?) async -> Int32? {
+        guard let data, let handle else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let fd = handle.fileDescriptor
+                _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+                defer { try? handle.close() }
+                var writeError: Int32?
+                data.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return }
+                    var written = 0
+                    while written < raw.count {
+                        let count = write(fd, base.advanced(by: written), raw.count - written)
+                        if count > 0 {
+                            written += count
+                        } else if count < 0 && errno == EINTR {
+                            continue
+                        } else {
+                            writeError = errno
+                            break
+                        }
+                    }
+                }
+                continuation.resume(returning: writeError)
+            }
+        }
     }
 
     private static func read(_ handle: FileHandle) async throws -> Data {

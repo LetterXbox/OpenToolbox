@@ -29,11 +29,6 @@ struct FileMetadataView: View {
             return false
         }
 
-        var inspection: FileMetadataInspection? {
-            if case .loaded(let value) = self { return value }
-            return nil
-        }
-
         var targetURL: URL? {
             switch self {
             case .idle: nil
@@ -90,12 +85,14 @@ struct FileMetadataView: View {
     @State private var cleanupState: CleanupState = .idle
     @State private var isCleaning = false
     @State private var cleanupMessage: String?
+    @State private var cleanupWarning: String?
     @State private var cleanupError: String?
-    @State private var confirmDotClean = false
+    @State private var confirmAppleDouble = false
     @State private var confirmDSStore = false
     @State private var isTargetedFolder = false
     @State private var cleanupTask: Task<Void, Never>?
     @State private var cleanupRequestID = UUID()
+    @State private var cleanupOperationID = UUID()
 
     private var filteredSpotlight: [SpotlightAttributeEntry] {
         let needle = spotlightQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -125,6 +122,7 @@ struct FileMetadataView: View {
         .onDisappear {
             inspectRequestID = UUID()
             cleanupRequestID = UUID()
+            cleanupOperationID = UUID()
             inspectTask?.cancel()
             cleanupTask?.cancel()
             if inspectState.isLoading { inspectState = .idle }
@@ -144,15 +142,17 @@ struct FileMetadataView: View {
             Button(L("Cancel"), role: .cancel) {}
         }
         .confirmationDialog(
-            L("Merge and remove AppleDouble (._*) files?"),
-            isPresented: $confirmDotClean,
+            L("Merge and remove \(cleanupState.scan?.appleDoubleFiles.count ?? 0) scanned AppleDouble (._*) files?"),
+            isPresented: $confirmAppleDouble,
             titleVisibility: .visible
         ) {
-            Button(L("Run dot_clean"), role: .destructive) { runDotClean() }
+            Button(L("Merge & Clean"), role: .destructive) { cleanAppleDouble() }
             Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("Sidecars that cannot be merged onto a matching file are preserved."))
         }
         .confirmationDialog(
-            L("Delete \(cleanupState.scan?.dsStoreFiles.count ?? 0) .DS_Store files?"),
+            L("Delete \(cleanupState.scan?.dsStoreFiles.count ?? 0) scanned .DS_Store files?"),
             isPresented: $confirmDSStore,
             titleVisibility: .visible
         ) {
@@ -355,13 +355,18 @@ struct FileMetadataView: View {
             in: RoundedRectangle(cornerRadius: 8)
         )
         .dropDestination(for: URL.self) { urls, _ in
-            guard let first = urls.first, first.isFileURL else { return false }
+            guard !isCleaning, let first = urls.first, first.isFileURL else { return false }
             scanCleanup(first)
             return true
         } isTargeted: { isTargetedFolder = $0 }
 
         if let cleanupMessage {
             Label(cleanupMessage, systemImage: "checkmark.circle").foregroundStyle(.green)
+        }
+        if let cleanupWarning {
+            Label(cleanupWarning, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.callout)
         }
         if let cleanupError {
             ErrorMessage(text: cleanupError)
@@ -376,8 +381,8 @@ struct FileMetadataView: View {
             ErrorMessage(text: message)
         case .scanned(let scan):
             HStack(spacing: 10) {
-                Button(L("Clean ._* Files (\(scan.appleDoubleFiles.count))")) {
-                    confirmDotClean = true
+                Button(L("Merge & Clean ._* (\(scan.appleDoubleFiles.count))")) {
+                    confirmAppleDouble = true
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(scan.appleDoubleFiles.isEmpty || isCleaning)
@@ -481,7 +486,10 @@ struct FileMetadataView: View {
         metadataError = nil
         do {
             _ = try FileMetadataTool.setHidden(enabled, matching: inspection)
-            inspectFile(inspection.url, preservingMessage: enabled ? L("Marked hidden in Finder.") : L("Cleared hidden flag."))
+            inspectFile(
+                inspection.url,
+                preservingMessage: enabled ? L("Marked hidden in Finder.") : L("Cleared hidden flag.")
+            )
         } catch {
             metadataError = error.localizedDescription
         }
@@ -492,7 +500,10 @@ struct FileMetadataView: View {
         metadataError = nil
         do {
             _ = try FileMetadataTool.setImmutable(enabled, matching: inspection)
-            inspectFile(inspection.url, preservingMessage: enabled ? L("Locked file.") : L("Unlocked file."))
+            inspectFile(
+                inspection.url,
+                preservingMessage: enabled ? L("Locked file.") : L("Unlocked file.")
+            )
         } catch {
             metadataError = error.localizedDescription
         }
@@ -510,6 +521,7 @@ struct FileMetadataView: View {
     }
 
     private func chooseCleanupFolder() {
+        guard !isCleaning else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -520,13 +532,19 @@ struct FileMetadataView: View {
         }
     }
 
-    private func scanCleanup(_ url: URL) {
+    private func scanCleanup(
+        _ url: URL,
+        preservingMessage: String? = nil,
+        preservingWarning: String? = nil,
+        preservingError: String? = nil
+    ) {
         cleanupTask?.cancel()
         let requestID = UUID()
         cleanupRequestID = requestID
         cleanupState = .scanning(url)
-        cleanupMessage = nil
-        cleanupError = nil
+        cleanupMessage = preservingMessage
+        cleanupWarning = preservingWarning
+        cleanupError = preservingError
 
         cleanupTask = Task {
             let accessing = url.startAccessingSecurityScopedResource()
@@ -542,41 +560,83 @@ struct FileMetadataView: View {
         }
     }
 
-    private func runDotClean() {
+    private func cleanAppleDouble() {
         guard let scan = cleanupState.scan, !isCleaning else { return }
+        let opID = UUID()
+        cleanupOperationID = opID
         isCleaning = true
         cleanupMessage = nil
+        cleanupWarning = nil
         cleanupError = nil
+
         Task {
-            defer { isCleaning = false }
+            defer {
+                if cleanupOperationID == opID { isCleaning = false }
+            }
             let accessing = scan.rootURL.startAccessingSecurityScopedResource()
             defer { if accessing { scan.rootURL.stopAccessingSecurityScopedResource() } }
-            do {
-                try await FileMetadataTool.runDotClean(at: scan.rootURL)
-                cleanupMessage = L("Finished dot_clean on \(scan.rootURL.lastPathComponent).")
-                scanCleanup(scan.rootURL)
-            } catch {
-                cleanupError = error.localizedDescription
+
+            let result = await runOffMain { Result { try FileMetadataTool.mergeAndCleanAppleDoubleFiles(from: scan) } }
+            guard cleanupOperationID == opID else { return }
+
+            switch result {
+            case .success(let outcome):
+                if outcome.skipped == 0 {
+                    scanCleanup(
+                        scan.rootURL,
+                        preservingMessage: L("Merged and removed \(outcome.cleaned) AppleDouble files.")
+                    )
+                } else {
+                    scanCleanup(
+                        scan.rootURL,
+                        preservingWarning: L(
+                            "Merged and removed \(outcome.cleaned) AppleDouble files; kept \(outcome.skipped) unmergeable or changed files."
+                        )
+                    )
+                }
+            case .failure(let error):
+                scanCleanup(scan.rootURL, preservingError: error.localizedDescription)
             }
         }
     }
 
     private func removeDSStores() {
         guard let scan = cleanupState.scan, !isCleaning else { return }
+        let opID = UUID()
+        cleanupOperationID = opID
         isCleaning = true
         cleanupMessage = nil
+        cleanupWarning = nil
         cleanupError = nil
+
         Task {
-            defer { isCleaning = false }
+            defer {
+                if cleanupOperationID == opID { isCleaning = false }
+            }
             let accessing = scan.rootURL.startAccessingSecurityScopedResource()
             defer { if accessing { scan.rootURL.stopAccessingSecurityScopedResource() } }
-            let outcome = await runOffMain { FileMetadataTool.removeDSStoreFiles(from: scan) }
-            if outcome.failed == 0 {
-                cleanupMessage = L("Deleted \(outcome.removed) .DS_Store files.")
-            } else {
-                cleanupError = L("Deleted \(outcome.removed) .DS_Store files; \(outcome.failed) could not be deleted.")
+
+            let result = await runOffMain { Result { try FileMetadataTool.removeDSStoreFiles(from: scan) } }
+            guard cleanupOperationID == opID else { return }
+
+            switch result {
+            case .success(let outcome):
+                if outcome.skipped == 0 {
+                    scanCleanup(
+                        scan.rootURL,
+                        preservingMessage: L("Deleted \(outcome.cleaned) .DS_Store files.")
+                    )
+                } else {
+                    scanCleanup(
+                        scan.rootURL,
+                        preservingWarning: L(
+                            "Deleted \(outcome.cleaned) .DS_Store files; skipped \(outcome.skipped) changed or protected files."
+                        )
+                    )
+                }
+            case .failure(let error):
+                scanCleanup(scan.rootURL, preservingError: error.localizedDescription)
             }
-            scanCleanup(scan.rootURL)
         }
     }
 }

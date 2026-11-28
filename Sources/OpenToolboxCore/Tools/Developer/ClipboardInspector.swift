@@ -2,35 +2,23 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-public struct ClipboardRepresentation: Equatable, Hashable, Identifiable, Sendable {
+public struct ClipboardTypeEntry: Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let itemIndex: Int
     public let typeIdentifier: String
     public let displayName: String
-    public let byteCount: Int
-    public let textPreview: String?
-    public let hexPreview: String
-    public let isTruncated: Bool
     public let isImage: Bool
 
     public init(
         itemIndex: Int,
         typeIdentifier: String,
         displayName: String,
-        byteCount: Int,
-        textPreview: String?,
-        hexPreview: String,
-        isTruncated: Bool,
         isImage: Bool
     ) {
         self.id = "\(itemIndex)-\(typeIdentifier)"
         self.itemIndex = itemIndex
         self.typeIdentifier = typeIdentifier
         self.displayName = displayName
-        self.byteCount = byteCount
-        self.textPreview = textPreview
-        self.hexPreview = hexPreview
-        self.isTruncated = isTruncated
         self.isImage = isImage
     }
 }
@@ -38,114 +26,205 @@ public struct ClipboardRepresentation: Equatable, Hashable, Identifiable, Sendab
 public struct ClipboardSnapshot: Equatable, Sendable {
     public let changeCount: Int
     public let itemCount: Int
-    public let representations: [ClipboardRepresentation]
-    public let plainText: String?
+    public let entries: [ClipboardTypeEntry]
+    public let hasPlainText: Bool
 
     public init(
         changeCount: Int,
         itemCount: Int,
-        representations: [ClipboardRepresentation],
-        plainText: String?
+        entries: [ClipboardTypeEntry],
+        hasPlainText: Bool
     ) {
         self.changeCount = changeCount
         self.itemCount = itemCount
-        self.representations = representations
-        self.plainText = plainText
+        self.entries = entries
+        self.hasPlainText = hasPlainText
     }
+}
+
+public struct ClipboardPayloadPreview: Equatable, Sendable {
+    public let byteCount: Int
+    public let textPreview: String?
+    public let hexPreview: String
+    public let isTruncated: Bool
+
+    public init(
+        byteCount: Int,
+        textPreview: String?,
+        hexPreview: String,
+        isTruncated: Bool
+    ) {
+        self.byteCount = byteCount
+        self.textPreview = textPreview
+        self.hexPreview = hexPreview
+        self.isTruncated = isTruncated
+    }
+}
+
+public enum ClipboardPreviewLoadResult {
+    case loaded(preview: ClipboardPayloadPreview, image: CGImage?)
+    case clipboardChanged
+    case unavailable
+}
+
+public enum ClipboardMutationResult: Equatable, Sendable {
+    case succeeded
+    case clipboardChanged
+    case noPlainText
 }
 
 public enum ClipboardInspector {
     public static let maxTextPreviewBytes = 64 * 1024
     public static let maxHexPreviewBytes = 4 * 1024
+    public static let maxPlistPreviewBytes = 256 * 1024
 
     @MainActor
     public static func capture(from pasteboard: NSPasteboard = .general) -> ClipboardSnapshot {
+        let changeCount = pasteboard.changeCount
         let items = pasteboard.pasteboardItems ?? []
-        var representations: [ClipboardRepresentation] = []
+        var entries: [ClipboardTypeEntry] = []
+        var hasPlainText = false
 
         for (index, item) in items.enumerated() {
             for type in item.types {
-                let data = item.data(forType: type) ?? Data()
+                if type == .string { hasPlainText = true }
                 let uti = UTType(type.rawValue)
                 let displayName = uti?.localizedDescription ?? type.rawValue
                 let isImage = uti?.conforms(to: .image) ?? false
-                let preview = buildPreview(for: data, isImage: isImage)
-                representations.append(ClipboardRepresentation(
+                entries.append(ClipboardTypeEntry(
                     itemIndex: index,
                     typeIdentifier: type.rawValue,
                     displayName: displayName,
-                    byteCount: data.count,
-                    textPreview: preview.text,
-                    hexPreview: preview.hex,
-                    isTruncated: preview.truncated,
                     isImage: isImage
                 ))
             }
         }
 
         return ClipboardSnapshot(
-            changeCount: pasteboard.changeCount,
+            changeCount: changeCount,
             itemCount: items.count,
-            representations: representations,
-            plainText: pasteboard.string(forType: .string)
+            entries: entries,
+            hasPlainText: hasPlainText
         )
     }
 
     @MainActor
-    public static func image(
-        for representation: ClipboardRepresentation,
+    public static func loadPreview(
+        for entry: ClipboardTypeEntry,
+        expectedChangeCount: Int,
         from pasteboard: NSPasteboard = .general
-    ) -> CGImage? {
-        guard representation.isImage,
-              let items = pasteboard.pasteboardItems,
-              representation.itemIndex < items.count,
-              let data = items[representation.itemIndex].data(forType: NSPasteboard.PasteboardType(representation.typeIdentifier)),
-              let nsImage = NSImage(data: data)
-        else { return nil }
-        return nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    ) -> ClipboardPreviewLoadResult {
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
+        guard let items = pasteboard.pasteboardItems, entry.itemIndex < items.count else {
+            return .unavailable
+        }
+        let type = NSPasteboard.PasteboardType(entry.typeIdentifier)
+        guard let data = items[entry.itemIndex].data(forType: type) else {
+            return .unavailable
+        }
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
+        let preview = buildPreview(for: data, isImage: entry.isImage)
+        var image: CGImage?
+        if entry.isImage, let nsImage = NSImage(data: data) {
+            image = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        return .loaded(preview: preview, image: image)
     }
 
     @MainActor
-    public static func stripFormattingToPlainText(on pasteboard: NSPasteboard = .general) -> Bool {
-        guard let plain = pasteboard.string(forType: .string) else { return false }
+    public static func stripFormattingToPlainText(
+        expectedChangeCount: Int,
+        on pasteboard: NSPasteboard = .general
+    ) -> ClipboardMutationResult {
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
+        guard let plain = pasteboard.string(forType: .string) else {
+            return .noPlainText
+        }
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
         pasteboard.clearContents()
-        return pasteboard.setString(plain, forType: .string)
+        return pasteboard.setString(plain, forType: .string) ? .succeeded : .noPlainText
     }
 
     @MainActor
-    public static func clear(on pasteboard: NSPasteboard = .general) {
+    public static func clear(
+        expectedChangeCount: Int,
+        on pasteboard: NSPasteboard = .general
+    ) -> ClipboardMutationResult {
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
         pasteboard.clearContents()
+        return .succeeded
     }
 
-    static func buildPreview(
-        for data: Data,
-        isImage: Bool
-    ) -> (text: String?, hex: String, truncated: Bool) {
+    static func buildPreview(for data: Data, isImage: Bool) -> ClipboardPayloadPreview {
         let hexSample = data.prefix(maxHexPreviewBytes)
         let hex = formatHexDump(hexSample)
         let hexTruncated = data.count > maxHexPreviewBytes
 
         guard !isImage else {
-            return (nil, hex, hexTruncated)
+            return ClipboardPayloadPreview(
+                byteCount: data.count,
+                textPreview: nil,
+                hexPreview: hex,
+                isTruncated: hexTruncated
+            )
+        }
+
+        if data.starts(with: Data("bplist00".utf8)) {
+            if data.count <= maxPlistPreviewBytes,
+               let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+               let xmlData = try? PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0),
+               let xmlString = String(data: xmlData, encoding: .utf8)
+            {
+                if xmlString.utf8.count > maxTextPreviewBytes {
+                    let truncated = String(decoding: Data(xmlString.utf8.prefix(maxTextPreviewBytes)), as: UTF8.self)
+                    return ClipboardPayloadPreview(
+                        byteCount: data.count,
+                        textPreview: truncated,
+                        hexPreview: hex,
+                        isTruncated: true
+                    )
+                }
+                return ClipboardPayloadPreview(
+                    byteCount: data.count,
+                    textPreview: xmlString,
+                    hexPreview: hex,
+                    isTruncated: false
+                )
+            }
+            return ClipboardPayloadPreview(
+                byteCount: data.count,
+                textPreview: nil,
+                hexPreview: hex,
+                isTruncated: true
+            )
         }
 
         let textSlice = data.prefix(maxTextPreviewBytes)
         let textTruncated = data.count > maxTextPreviewBytes
-
-        if data.starts(with: Data("bplist00".utf8)),
-           let converted = try? PlistTool.convert(data)
-        {
-            let text = converted.xmlString
-            if text.utf8.count > maxTextPreviewBytes {
-                return (String(text.prefix(maxTextPreviewBytes)), hex, true)
-            }
-            return (text, hex, false)
-        }
-
         if let decoded = String(data: textSlice, encoding: .utf8), isMostlyPrintable(decoded) {
-            return (decoded, hex, textTruncated)
+            return ClipboardPayloadPreview(
+                byteCount: data.count,
+                textPreview: decoded,
+                hexPreview: hex,
+                isTruncated: textTruncated
+            )
         }
-        return (nil, hex, hexTruncated)
+        return ClipboardPayloadPreview(
+            byteCount: data.count,
+            textPreview: nil,
+            hexPreview: hex,
+            isTruncated: hexTruncated
+        )
     }
 
     static func formatHexDump(_ data: Data) -> String {

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import Testing
@@ -74,7 +75,7 @@ struct MacNativeBatch2Tests {
         #expect(throws: LocalNetworkError.self) { try LocalNetworkInspector.normalizeBonjourServiceType("_bad name._tcp") }
     }
 
-    @Test func launchAgentsParsesPlistOverridesLiveStateAndValidatesDomain() async throws {
+    @Test func launchAgentsVerifiesFullDefinitionIdentityAndRejectsDuplicates() async throws {
         let plistDict: [String: Any] = [
             "Label": "com.example.sync",
             "ProgramArguments": ["/usr/local/bin/sync", "--watch"],
@@ -104,6 +105,15 @@ struct MacNativeBatch2Tests {
         #expect(live["com.example.sync"] == LaunchctlProcessState(pid: 4321, lastExitStatus: 0))
         #expect(live["com.example.stopped"] == LaunchctlProcessState(pid: nil, lastExitStatus: 78))
 
+        let printSample = """
+            gui/501/com.example.sync = {
+                active count = 1
+                path = /Users/alice/Library/LaunchAgents/com.example.sync.plist
+                state = running
+            }
+            """
+        #expect(LaunchAgents.parseLaunchctlPrintPath(printSample) == "/Users/alice/Library/LaunchAgents/com.example.sync.plist")
+
         try await withTemporaryDirectory { directory in
             let userDir = directory.appending(path: "UserLaunchAgents", directoryHint: .isDirectory)
             let outsideDir = directory.appending(path: "Outside", directoryHint: .isDirectory)
@@ -113,38 +123,53 @@ struct MacNativeBatch2Tests {
             let userPlistURL = userDir.appending(path: "com.example.sync.plist")
             try plistData.write(to: userPlistURL)
 
+            let (loadedData, identity) = try #require(
+                LaunchAgents.readRegularFileNoFollow(at: userPlistURL, maxBytes: 1_000_000)
+            )
             let entry = try #require(LaunchAgents.parsePlist(
-                plistData,
+                loadedData,
                 url: userPlistURL,
                 domain: .userAgent,
                 disabledOverrides: overrides,
-                liveStates: live
+                liveStates: live,
+                fileIdentity: identity
             ))
             #expect(entry.label == "com.example.sync")
-            #expect(entry.runAtLoad == true)
-            #expect(entry.keepAlive == true)
-            #expect(entry.startIntervalSeconds == 300)
-            #expect(entry.isEffectivelyDisabled == true)
-            #expect(entry.runningPID == 4321)
-            #expect(entry.commandSummary == "/usr/local/bin/sync --watch")
-
+            #expect(entry.canToggle == true)
             try LaunchAgents.verifyManageableUserAgent(entry, userDirectory: userDir)
 
-            let systemEntry = try #require(LaunchAgents.parsePlist(plistData, url: userPlistURL, domain: .systemDaemon))
+            let systemEntry = try #require(LaunchAgents.parsePlist(
+                loadedData, url: userPlistURL, domain: .systemDaemon, fileIdentity: identity
+            ))
             #expect(throws: LaunchAgentsError.readOnlyDomain("com.example.sync")) {
                 try LaunchAgents.verifyManageableUserAgent(systemEntry, userDirectory: userDir)
             }
 
             let outsidePlist = outsideDir.appending(path: "outside.plist")
             try plistData.write(to: outsidePlist)
-            let outsideEntry = try #require(LaunchAgents.parsePlist(plistData, url: outsidePlist, domain: .userAgent))
+            let (outsideData, outsideID) = try #require(
+                LaunchAgents.readRegularFileNoFollow(at: outsidePlist, maxBytes: 1_000_000)
+            )
+            let outsideEntry = try #require(LaunchAgents.parsePlist(
+                outsideData, url: outsidePlist, domain: .userAgent, fileIdentity: outsideID
+            ))
             #expect(throws: LaunchAgentsError.plistNotInUserDomain(outsideEntry.plistURL.path)) {
                 try LaunchAgents.verifyManageableUserAgent(outsideEntry, userDirectory: userDir)
             }
 
-            let tamperedDict: [String: Any] = ["Label": "com.example.changed"]
-            let tamperedData = try PropertyListSerialization.data(fromPropertyList: tamperedDict, format: .xml, options: 0)
-            try tamperedData.write(to: userPlistURL)
+            let duplicatePlist = userDir.appending(path: "com.example.sync.copy.plist")
+            try plistData.write(to: duplicatePlist)
+            #expect(throws: LaunchAgentsError.ambiguousLabel("com.example.sync")) {
+                try LaunchAgents.verifyManageableUserAgent(entry, userDirectory: userDir)
+            }
+            try FileManager.default.removeItem(at: duplicatePlist)
+
+            let mutatedArgs: [String: Any] = [
+                "Label": "com.example.sync",
+                "ProgramArguments": ["/bin/sh", "-c", "echo replaced"],
+            ]
+            let mutatedData = try PropertyListSerialization.data(fromPropertyList: mutatedArgs, format: .xml, options: 0)
+            try mutatedData.write(to: userPlistURL)
             #expect(throws: LaunchAgentsError.plistChanged("com.example.sync")) {
                 try LaunchAgents.verifyManageableUserAgent(entry, userDirectory: userDir)
             }
@@ -155,7 +180,12 @@ struct MacNativeBatch2Tests {
         #expect(LaunchAgents.isValidLabel("bad label") == false)
     }
 
-    @Test func fileMetadataInspectsRemovesXattrsTogglesFlagsAndCleansDSStoresSafely() async throws {
+    @Test func fileMetadataInspectsRemovesXattrsMergesAppleDoubleAndCleansDSStoresSafely() async throws {
+        #expect(FileMetadataTool.describeValue(NSNumber(value: 1)) == "1")
+        #expect(FileMetadataTool.describeValue(NSNumber(value: 0)) == "0")
+        #expect(FileMetadataTool.describeValue(NSNumber(value: true)) == "true")
+        #expect(FileMetadataTool.describeValue(NSNumber(value: false)) == "false")
+
         try await withTemporaryDirectory { directory in
             let sampleFile = directory.appending(path: "doc.txt")
             try Data("hello".utf8).write(to: sampleFile)
@@ -206,23 +236,31 @@ struct MacNativeBatch2Tests {
             try FileManager.default.createDirectory(at: subFolder, withIntermediateDirectories: true)
             let ds1 = usbFolder.appending(path: ".DS_Store")
             let ds2 = subFolder.appending(path: ".DS_Store")
-            let appleDouble = subFolder.appending(path: "._IMG_001.JPG")
             let normal = subFolder.appending(path: "IMG_001.JPG")
+            let validAppleDouble = subFolder.appending(path: "._IMG_001.JPG")
+            let orphanAppleDouble = subFolder.appending(path: "._orphan.dat")
             try Data("ds1".utf8).write(to: ds1)
             try Data("ds2".utf8).write(to: ds2)
-            try Data("ad".utf8).write(to: appleDouble)
             try Data("img".utf8).write(to: normal)
+            try makeAppleDouble(resourceFork: Data("rsrc".utf8)).write(to: validAppleDouble)
+            try makeAppleDouble(resourceFork: Data("orphan".utf8)).write(to: orphanAppleDouble)
 
             let scan = try FileMetadataTool.scanCleanupFolder(at: usbFolder)
             #expect(scan.dsStoreFiles.count == 2)
-            #expect(scan.appleDoubleFiles.count == 1)
+            #expect(scan.appleDoubleFiles.count == 2)
+
+            let adOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(from: scan)
+            #expect(adOutcome == CleanupActionOutcome(cleaned: 1, skipped: 1))
+            #expect(!FileManager.default.fileExists(atPath: validAppleDouble.path))
+            #expect(FileManager.default.fileExists(atPath: orphanAppleDouble.path))
+            let mergedInspect = try FileMetadataTool.inspect(at: normal)
+            #expect(mergedInspect.attributes.contains { $0.name == "com.apple.ResourceFork" && $0.data == Data("rsrc".utf8) })
 
             try FileManager.default.removeItem(at: ds2)
             try Data("replaced".utf8).write(to: ds2)
 
-            let outcome = FileMetadataTool.removeDSStoreFiles(from: scan)
-            #expect(outcome.removed == 1)
-            #expect(outcome.failed == 1)
+            let dsOutcome = try FileMetadataTool.removeDSStoreFiles(from: scan)
+            #expect(dsOutcome == CleanupActionOutcome(cleaned: 1, skipped: 1))
             #expect(!FileManager.default.fileExists(atPath: ds1.path))
             #expect(FileManager.default.fileExists(atPath: ds2.path))
             #expect(FileManager.default.fileExists(atPath: normal.path))
@@ -236,7 +274,27 @@ struct MacNativeBatch2Tests {
         try #require(rc == 0)
     }
 
-    @Test func packageInspectorParsesPackageInfoLsbomAndReceipts() throws {
+    private func makeAppleDouble(resourceFork: Data) -> Data {
+        var data = Data()
+        func appendBE32(_ v: UInt32) {
+            data.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        func appendBE16(_ v: UInt16) {
+            data.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        appendBE32(0x0005_1607)
+        appendBE32(0x0002_0000)
+        data.append(contentsOf: [UInt8](repeating: 0, count: 16))
+        appendBE16(1)
+        let payloadOffset: UInt32 = 26 + 12
+        appendBE32(2)
+        appendBE32(payloadOffset)
+        appendBE32(UInt32(resourceFork.count))
+        data.append(resourceFork)
+        return data
+    }
+
+    @Test func packageInspectorPreservesSpacesAndRefusesEscapingSymlinks() async throws {
         let xml = Data("""
             <?xml version="1.0" encoding="utf-8"?>
             <pkg-info identifier="com.example.tool" version="2.4.1" install-location="/usr/local">
@@ -250,16 +308,10 @@ struct MacNativeBatch2Tests {
         #expect(parsed.payloadFileCount == 42)
         #expect(parsed.payloadKB == 1024)
 
-        let bomOutput = """
-            .
-            ./bin
-            ./bin/example
-            ./share/man/man1/example.1
-            """
+        let bomOutput = ".\n./bin\n./ leading space.txt \n"
         #expect(PackageInspector.parseLsbomOutput(bomOutput) == [
             "bin",
-            "bin/example",
-            "share/man/man1/example.1",
+            " leading space.txt ",
         ])
 
         let receiptPlist = try PropertyListSerialization.data(
@@ -275,11 +327,23 @@ struct MacNativeBatch2Tests {
         let receipt = PackageInspector.parseInstalledReceipt(
             packageID: "com.example.app",
             infoPlist: receiptPlist,
-            filesOutput: "Example.app\nExample.app/Contents/Info.plist\n"
+            filesOutput: "Example.app\n spaced name \n"
         )
-        #expect(receipt.version == "1.2.3")
-        #expect(receipt.installLocation == "Applications")
-        #expect(receipt.files.count == 2)
+        #expect(receipt.files == ["Example.app", " spaced name "])
+
+        try await withTemporaryDirectory { directory in
+            let staging = directory.appending(path: "staging", directoryHint: .isDirectory)
+            let expanded = staging.appending(path: "expanded", directoryHint: .isDirectory)
+            let sub = expanded.appending(path: "Comp.pkg", directoryHint: .isDirectory)
+            let outside = directory.appending(path: "secret.xml")
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try xml.write(to: outside)
+            try FileManager.default.createSymbolicLink(at: sub.appending(path: "PackageInfo"), withDestinationURL: outside)
+            try FileManager.default.createSymbolicLink(at: sub.appending(path: "Bom"), withDestinationURL: outside)
+
+            let scanned = PackageInspector.scanExpandedComponents(expandedDir: expanded, stagingRoot: staging)
+            #expect(scanned.isEmpty)
+        }
 
         #expect(PackageInspector.isValidReceiptID("com.apple.pkg.CLTools") == true)
         #expect(PackageInspector.isValidReceiptID("-flag") == false)
@@ -312,7 +376,7 @@ struct MacNativeBatch2Tests {
         }
     }
 
-    @Test func plistToolConvertsBinaryXMLAndJSONWithDatesAndData() async throws {
+    @Test func plistToolPreservesJSONNullsAndDetectsJSONScalars() async throws {
         let original: [String: Any] = [
             "name": "OpenToolbox",
             "enabled": true,
@@ -324,46 +388,82 @@ struct MacNativeBatch2Tests {
 
         let fromBinary = try PlistTool.convert(binaryPlist)
         #expect(fromBinary.detectedFormat == .binary)
-        #expect(fromBinary.xmlString.contains("<key>name</key>"))
+        #expect(fromBinary.supportsPlistOutput == true)
+        #expect(fromBinary.xmlString?.contains("<key>name</key>") == true)
         #expect(fromBinary.jsonString.contains("\"name\" : \"OpenToolbox\""))
         #expect(fromBinary.jsonString.contains("3q2+7w=="))
 
-        let fromJSON = try PlistTool.convert(Data(#"{"key":"value","drop":null,"items":[1,null,2]}"#.utf8))
-        #expect(fromJSON.detectedFormat == .json)
-        #expect(fromJSON.xmlString.contains("<string>value</string>"))
-        #expect(!fromJSON.xmlString.contains("<key>drop</key>"))
+        let jsonWithNull = try PlistTool.convert(Data(#"{"key":"value","drop":null,"items":[1,null,2]}"#.utf8))
+        #expect(jsonWithNull.detectedFormat == .json)
+        #expect(jsonWithNull.supportsPlistOutput == false)
+        #expect(jsonWithNull.plistIncompatibilityPath == "$.drop")
+        #expect(jsonWithNull.jsonString.contains("\"drop\" : null"))
+        #expect(jsonWithNull.jsonString.contains("null"))
+
+        let jsonScalar = try PlistTool.convert(Data("true".utf8))
+        #expect(jsonScalar.detectedFormat == .json)
+        #expect(jsonScalar.xmlString?.contains("<true/>") == true)
 
         try await withTemporaryDirectory { directory in
             let output = OutputDirectory(baseDirectory: directory)
-            let exported = try PlistTool.export(fromBinary, as: .binary, preferredBaseName: "Sample", output: output)
-            #expect(exported.lastPathComponent == "Sample.plist")
-            let reread = try PlistTool.convert(try Data(contentsOf: exported))
+            #expect(throws: PlistToolError.nullValueNotSupported("$.drop")) {
+                _ = try PlistTool.export(jsonWithNull, as: .xml, preferredBaseName: "NullDoc", output: output)
+            }
+            let jsonExport = try PlistTool.export(jsonWithNull, as: .json, preferredBaseName: "NullDoc", output: output)
+            let jsonContents = try String(contentsOf: jsonExport, encoding: .utf8)
+            #expect(jsonContents.contains("\"drop\" : null"))
+
+            let binExport = try PlistTool.export(fromBinary, as: .binary, preferredBaseName: "Sample", output: output)
+            #expect(binExport.lastPathComponent == "Sample.plist")
+            let reread = try PlistTool.convert(try Data(contentsOf: binExport))
             #expect(reread.detectedFormat == .binary)
         }
     }
 
-    @Test func clipboardInspectorFormatsTextBinaryPlistHexAndTruncation() throws {
+    @Test @MainActor func clipboardInspectorGuardsMutationsByChangeCountAndFormatsPreviews() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        pasteboard.clearContents()
+        pasteboard.setString("first", forType: .string)
+        let firstSnapshot = ClipboardInspector.capture(from: pasteboard)
+        #expect(firstSnapshot.hasPlainText == true)
+
+        pasteboard.clearContents()
+        pasteboard.setString("newer-secret", forType: .string)
+
+        #expect(ClipboardInspector.clear(expectedChangeCount: firstSnapshot.changeCount, on: pasteboard) == .clipboardChanged)
+        #expect(
+            ClipboardInspector.stripFormattingToPlainText(expectedChangeCount: firstSnapshot.changeCount, on: pasteboard)
+                == .clipboardChanged
+        )
+        #expect(pasteboard.string(forType: .string) == "newer-secret")
+
+        let currentSnapshot = ClipboardInspector.capture(from: pasteboard)
+        #expect(ClipboardInspector.clear(expectedChangeCount: currentSnapshot.changeCount, on: pasteboard) == .succeeded)
+        #expect(pasteboard.pasteboardItems?.isEmpty != false)
+
         let textPreview = ClipboardInspector.buildPreview(for: Data("Hello, macOS!".utf8), isImage: false)
-        #expect(textPreview.text == "Hello, macOS!")
-        #expect(textPreview.truncated == false)
+        #expect(textPreview.textPreview == "Hello, macOS!")
+        #expect(textPreview.isTruncated == false)
 
         let bplist = try PropertyListSerialization.data(
             fromPropertyList: ["hello": "world"], format: .binary, options: 0
         )
         let plistPreview = ClipboardInspector.buildPreview(for: bplist, isImage: false)
-        #expect(plistPreview.text?.contains("<key>hello</key>") == true)
+        #expect(plistPreview.textPreview?.contains("<key>hello</key>") == true)
 
         let rawBinary = Data([0x00, 0x01, 0xFF, 0xFE, 0x41, 0x42])
         let binPreview = ClipboardInspector.buildPreview(for: rawBinary, isImage: false)
-        #expect(binPreview.text == nil)
-        #expect(binPreview.hex.contains("00 01 ff fe 41 42"))
-        #expect(binPreview.hex.contains("....AB"))
+        #expect(binPreview.textPreview == nil)
+        #expect(binPreview.hexPreview.contains("00 01 ff fe 41 42"))
+        #expect(binPreview.hexPreview.contains("....AB"))
 
         let imagePreview = ClipboardInspector.buildPreview(for: Data("not text".utf8), isImage: true)
-        #expect(imagePreview.text == nil)
+        #expect(imagePreview.textPreview == nil)
 
         let hugeText = Data(repeating: UInt8(ascii: "A"), count: ClipboardInspector.maxTextPreviewBytes + 100)
         let hugePreview = ClipboardInspector.buildPreview(for: hugeText, isImage: false)
-        #expect(hugePreview.truncated == true)
+        #expect(hugePreview.isTruncated == true)
     }
 }

@@ -60,10 +60,14 @@ public enum QuickLookHelper {
 
         let produced = try FileManager.default.contentsOfDirectory(
             at: staging,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: []
         )
-        .filter { $0.pathExtension.lowercased() == "png" }
+        .filter { url in
+            guard url.pathExtension.lowercased() == "png" else { return false }
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return values?.isRegularFile == true && values?.isSymbolicLink != true
+        }
 
         guard let renderedPNG = produced.first else {
             throw QuickLookHelperError.noThumbnailGenerated(standardized.lastPathComponent)

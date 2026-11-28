@@ -47,7 +47,7 @@ public struct FileMetadataInspection: Equatable, Sendable {
     public let flags: FileBSDFlags
     fileprivate let identity: FileIdentity
 
-    public init(
+    init(
         url: URL,
         isDirectory: Bool,
         attributes: [ExtendedAttributeItem],

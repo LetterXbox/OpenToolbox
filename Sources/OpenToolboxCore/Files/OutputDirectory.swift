@@ -93,7 +93,7 @@ public struct OutputDirectory: Sendable {
         preferredName: String,
         date: Date = Date(),
         calendar: Calendar = .current,
-        write: (URL) async throws -> Void
+        write: @Sendable (URL) async throws -> Void
     ) async throws -> URL {
         let name = Self.sanitizedFileName(preferredName)
         let directory = try openRunDirectory(for: tool, date: date, calendar: calendar)

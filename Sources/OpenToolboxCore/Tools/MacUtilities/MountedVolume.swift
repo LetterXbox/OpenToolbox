@@ -70,6 +70,7 @@ public struct UnmountedVolume: Equatable, Hashable, Identifiable, Sendable {
 public enum DiskVolumeError: Error, Equatable, LocalizedError {
     case invalidDeviceIdentifier(String)
     case missingVolumeIdentity(String)
+    case ambiguousVolumeIdentity(String)
     case volumeChanged(String)
     case invalidMountPoint(String)
 
@@ -79,6 +80,8 @@ public enum DiskVolumeError: Error, Equatable, LocalizedError {
             coreLocalized("“\(identifier)” is not a valid partition identifier.")
         case .missingVolumeIdentity(let name):
             coreLocalized("“\(name)” does not have a verifiable volume UUID and cannot be mounted safely here.")
+        case .ambiguousVolumeIdentity(let name):
+            coreLocalized("More than one volume shares the UUID of “\(name)”. Mount it in Disk Utility instead.")
         case .volumeChanged(let name):
             coreLocalized("“\(name)” changed since it was listed. Refresh and try again.")
         case .invalidMountPoint(let path):
@@ -217,16 +220,25 @@ public enum DiskVolumeManager {
         return nil
     }
 
-    static func mountArguments(for volume: UnmountedVolume, current: [UnmountedVolume]) throws -> [String] {
+    static func mountArguments(
+        for volume: UnmountedVolume,
+        current: [UnmountedVolume],
+        mountedUUIDs: Set<String> = []
+    ) throws -> [String] {
         guard isValidPartitionIdentifier(volume.deviceIdentifier) else {
             throw DiskVolumeError.invalidDeviceIdentifier(volume.deviceIdentifier)
         }
         guard let targetUUID = volume.uuid, isValidUUID(targetUUID) else {
             throw DiskVolumeError.missingVolumeIdentity(volume.name)
         }
-        guard let match = current.first(where: {
-            $0.deviceIdentifier == volume.deviceIdentifier && $0.uuid == targetUUID
-        }), match.canMount else {
+        let matchingUUID = current.filter { $0.uuid == targetUUID }
+        if matchingUUID.count > 1 || mountedUUIDs.contains(targetUUID) {
+            throw DiskVolumeError.ambiguousVolumeIdentity(volume.name)
+        }
+        guard let match = matchingUUID.first,
+              match.deviceIdentifier == volume.deviceIdentifier,
+              match.canMount
+        else {
             throw DiskVolumeError.volumeChanged(volume.name)
         }
         return ["mount", targetUUID]
@@ -241,7 +253,8 @@ public enum DiskVolumeManager {
     @MainActor
     public static func mount(_ volume: UnmountedVolume) async throws {
         let current = try await unmountedExternalVolumes()
-        let arguments = try mountArguments(for: volume, current: current)
+        let mountedUUIDs = Set(MountedVolume.mounted().compactMap(\.uuid))
+        let arguments = try mountArguments(for: volume, current: current, mountedUUIDs: mountedUUIDs)
         _ = try await MacUtilityCommand.run(diskutil, arguments: arguments)
     }
 

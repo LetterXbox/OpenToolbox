@@ -38,6 +38,13 @@ public struct NetworkPortEntry: Equatable, Hashable, Identifiable, Sendable {
 
     public var canTerminate: Bool { processIdentity != nil }
 
+    public var formattedEndpoint: String {
+        if address.contains(":") {
+            return "[\(address)]:\(port)"
+        }
+        return "\(address):\(port)"
+    }
+
     public init(
         id: String,
         pid: Int32,

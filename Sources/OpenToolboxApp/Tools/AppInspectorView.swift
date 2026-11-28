@@ -6,21 +6,44 @@ import UniformTypeIdentifiers
 struct AppInspectorView: View {
     let tool: ToolDescriptor
 
-    @State private var report: AppInspectionReport?
-    @State private var gatekeeper: GatekeeperAssessment?
+    private enum InspectionState {
+        case idle
+        case loading(URL)
+        case loaded(AppInspectionReport)
+        case failed(url: URL, message: String)
+
+        var isLoading: Bool {
+            if case .loading = self { return true }
+            return false
+        }
+
+        var report: AppInspectionReport? {
+            if case .loaded(let report) = self { return report }
+            return nil
+        }
+
+        var targetURL: URL? {
+            switch self {
+            case .idle: nil
+            case .loading(let url), .failed(let url, _): url
+            case .loaded(let report): report.url
+            }
+        }
+    }
+
+    @State private var state: InspectionState = .idle
+    @State private var gatekeeperResult: GatekeeperCheckResult?
     @State private var gatekeeperError: String?
     @State private var entitlementQuery = ""
-    @State private var isLoading = false
     @State private var isCheckingGatekeeper = false
     @State private var isTargeted = false
-    @State private var error: String?
     @State private var inspectTask: Task<Void, Never>?
     @State private var gatekeeperTask: Task<Void, Never>?
     @State private var inspectRequestID = UUID()
     @State private var gatekeeperRequestID = UUID()
 
     private var filteredEntitlements: [EntitlementEntry] {
-        guard let report else { return [] }
+        guard let report = state.report else { return [] }
         let needle = entitlementQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty else { return report.entitlements }
         return report.entitlements.filter {
@@ -31,7 +54,7 @@ struct AppInspectorView: View {
     var body: some View {
         ToolPage(tool: tool) {
             HStack(spacing: 12) {
-                if let report {
+                if let report = state.report {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: report.url.path))
                         .resizable()
                         .frame(width: 44, height: 44)
@@ -39,7 +62,7 @@ struct AppInspectorView: View {
                         HStack(spacing: 6) {
                             Text(report.name).font(.headline)
                             Badge(text: report.targetKind.localizedTitle, tint: .secondary)
-                            if let gatekeeper {
+                            if let gatekeeper = gatekeeperResult?.assessment {
                                 switch gatekeeper.verdict {
                                 case .accepted:
                                     Badge(text: L("Gatekeeper Accepted"), tint: .green)
@@ -56,17 +79,29 @@ struct AppInspectorView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                } else if let targetURL = state.targetURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                        .resizable()
+                        .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(targetURL.lastPathComponent).font(.headline)
+                        Text(targetURL.path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 } else {
                     Image(systemName: "app.dashed").font(.largeTitle).foregroundStyle(.secondary)
                     Text(L("Drop an app, disk image, installer package, or binary"))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if isLoading {
+                if state.isLoading {
                     ProgressView().controlSize(.small)
                 }
                 Button(L("Choose…"), action: chooseItem)
-                    .disabled(isLoading)
+                    .disabled(state.isLoading)
             }
             .padding(12)
             .background(
@@ -79,11 +114,15 @@ struct AppInspectorView: View {
                 return true
             } isTargeted: { isTargeted = $0 }
 
-            if let error {
-                ErrorMessage(text: error)
-            }
-
-            if let report {
+            switch state {
+            case .idle:
+                EmptyView()
+            case .loading:
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(_, let message):
+                ErrorMessage(text: message)
+            case .loaded(let report):
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Pane(L("Overview"), accessory: {
@@ -94,7 +133,7 @@ struct AppInspectorView: View {
                             MacUtilityMetrics(rows: overviewRows(report))
                         }
 
-                        if let signature = report.signature {
+                        if let signature = report.signature ?? gatekeeperResult?.packageSignature {
                             Pane(L("Code signature")) {
                                 MacUtilityMetrics(rows: signatureRows(signature))
                                 if !signature.authorities.isEmpty {
@@ -120,15 +159,13 @@ struct AppInspectorView: View {
                             Button(L("Check Gatekeeper")) {
                                 checkGatekeeper(for: report)
                             }
-                            .disabled(isCheckingGatekeeper || isLoading)
+                            .disabled(isCheckingGatekeeper || state.isLoading)
                         }) {
                             if let gatekeeperError {
                                 ErrorMessage(text: gatekeeperError)
-                            } else if let gatekeeper {
+                            } else if let gatekeeper = gatekeeperResult?.assessment {
                                 switch gatekeeper.verdict {
-                                case .accepted:
-                                    MacUtilityMetrics(rows: gatekeeperRows(gatekeeper))
-                                case .rejected:
+                                case .accepted, .rejected:
                                     MacUtilityMetrics(rows: gatekeeperRows(gatekeeper))
                                 case .error:
                                     ErrorMessage(
@@ -138,9 +175,13 @@ struct AppInspectorView: View {
                                     )
                                 }
                             } else {
-                                Text(L("Runs macOS spctl on demand. macOS may contact Apple to check notarization."))
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
+                                Text(
+                                    report.targetKind == .package
+                                        ? L("Runs pkgutil and spctl on demand. macOS may contact Apple to check notarization.")
+                                        : L("Runs macOS spctl on demand. macOS may contact Apple to check notarization.")
+                                )
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                             }
                         }
 
@@ -183,10 +224,10 @@ struct AppInspectorView: View {
             gatekeeperRequestID = UUID()
             inspectTask?.cancel()
             gatekeeperTask?.cancel()
-            isLoading = false
+            if state.isLoading { state = .idle }
             isCheckingGatekeeper = false
         }
-        .reportsActivity(isLoading || isCheckingGatekeeper)
+        .reportsActivity(state.isLoading || isCheckingGatekeeper)
     }
 
     private func overviewRows(_ report: AppInspectionReport) -> [(String, String?)] {
@@ -224,7 +265,7 @@ struct AppInspectorView: View {
         if let team = signature.teamIdentifier {
             rows.append((L("Team ID"), team))
         }
-        if signature.kind != .unsigned {
+        if signature.kind == .signed || signature.kind == .adHoc {
             rows.append((L("Hardened runtime"), signature.isHardenedRuntime ? L("Yes") : L("No")))
         }
         if let format = signature.format {
@@ -267,29 +308,22 @@ struct AppInspectorView: View {
         let requestID = UUID()
         inspectRequestID = requestID
         gatekeeperRequestID = UUID()
-        isLoading = true
+        state = .loading(url)
         isCheckingGatekeeper = false
-        error = nil
-        gatekeeper = nil
+        gatekeeperResult = nil
         gatekeeperError = nil
         entitlementQuery = ""
         inspectTask = Task {
-            defer {
-                if inspectRequestID == requestID {
-                    isLoading = false
-                }
-            }
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             do {
                 let loaded = try await AppInspector.inspect(at: url)
                 guard inspectRequestID == requestID else { return }
-                report = loaded
+                state = .loaded(loaded)
             } catch is CancellationError {
             } catch {
                 guard inspectRequestID == requestID else { return }
-                report = nil
-                self.error = error.localizedDescription
+                state = .failed(url: url, message: error.localizedDescription)
             }
         }
     }
@@ -300,7 +334,7 @@ struct AppInspectorView: View {
         gatekeeperRequestID = requestID
         isCheckingGatekeeper = true
         gatekeeperError = nil
-        gatekeeper = nil
+        gatekeeperResult = nil
         gatekeeperTask = Task {
             defer {
                 if gatekeeperRequestID == requestID {
@@ -315,7 +349,7 @@ struct AppInspectorView: View {
                     kind: targetReport.targetKind
                 )
                 guard gatekeeperRequestID == requestID else { return }
-                gatekeeper = result
+                gatekeeperResult = result
             } catch is CancellationError {
             } catch {
                 guard gatekeeperRequestID == requestID else { return }

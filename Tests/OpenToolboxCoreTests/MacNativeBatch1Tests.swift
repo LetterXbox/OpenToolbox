@@ -141,6 +141,10 @@ struct MacNativeBatch1Tests {
         #expect(dualStack.count == 2)
         #expect(Set(dualStack.map(\.ipVersion)) == ["IPv4", "IPv6"])
 
+        let ipv6Loopback = try #require(entries.first { $0.port == 5173 })
+        #expect(ipv6Loopback.formattedEndpoint == "[::1]:5173")
+        #expect(entries[0].formattedEndpoint == "127.0.0.1:3000")
+
         #expect(entries[4].command == "Control Center")
         #expect(entries[4].canTerminate == false)
 
@@ -339,6 +343,23 @@ struct MacNativeBatch1Tests {
         )
         #expect(unsigned.kind == .unsigned)
 
+        let codesignReadError = AppInspector.parseCodesignDetails(
+            "/tmp/foo: Permission denied", exitStatus: 1
+        )
+        #expect(codesignReadError.kind == .unavailable)
+        #expect(codesignReadError.verificationDetail == "/tmp/foo: Permission denied")
+
+        let pathContainsUnsignedPhrase = AppInspector.parseCodesignDetails(
+            """
+            Executable=/tmp/code object is not signed at all/Example
+            Identifier=com.example.tricky
+            Format=Mach-O thin (arm64)
+            TeamIdentifier=TEAM123456
+            """,
+            exitStatus: 0
+        )
+        #expect(pathContainsUnsignedPhrase.kind == .signed)
+
         let accepted = AppInspector.parseSpctl(
             "/Applications/Example.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example Corp",
             exitStatus: 0
@@ -364,16 +385,40 @@ struct MacNativeBatch1Tests {
             """
             Package "Unsigned Tools.pkg":
                Status: signed by a developer certificate issued by Apple for distribution
+               Notarization: trusted by the Apple notary service
+               Signed with a trusted timestamp on: 2026-11-20 10:00:00 +0000
                Certificate Chain:
                 1. Developer ID Installer: Example Corp (TEAM123456)
+                   Expires: 2027-02-01 22:12:15 +0000
+                   SHA256 Fingerprint:
+                       AA BB CC DD EE FF
+                   ------------------------------------------------------------------------
                 2. Developer ID Certification Authority
+                   Expires: 2027-02-01 22:12:15 +0000
+                   SHA256 Fingerprint:
+                       11 22 33 44 55 66
+                   ------------------------------------------------------------------------
                 3. Apple Root CA
+                   Expires: 2035-02-09 21:40:36 +0000
+                   SHA256 Fingerprint:
+                       77 88 99 AA BB CC
             """,
             exitStatus: 0
         )
         #expect(pkgNamedUnsigned.kind == .signed)
         #expect(pkgNamedUnsigned.isVerified == true)
-        #expect(pkgNamedUnsigned.authorities.count == 3)
+        #expect(pkgNamedUnsigned.authorities == [
+            "Developer ID Installer: Example Corp (TEAM123456)",
+            "Developer ID Certification Authority",
+            "Apple Root CA",
+        ])
+
+        let pkgReadError = AppInspector.parsePkgutilSignature(
+            "Error: could not open package file",
+            exitStatus: 1
+        )
+        #expect(pkgReadError.kind == .unavailable)
+        #expect(pkgReadError.isVerified == nil)
 
         let pkgActuallyUnsigned = AppInspector.parsePkgutilSignature(
             """
@@ -500,6 +545,27 @@ struct MacNativeBatch1Tests {
         )
         #expect(throws: DiskVolumeError.volumeChanged("BackupUSB")) {
             _ = try DiskVolumeManager.mountArguments(for: usb, current: [swappedDifferentUUID])
+        }
+
+        let cloneA = UnmountedVolume(
+            deviceIdentifier: "disk4s2",
+            name: "BackupUSB",
+            sizeBytes: 64_000_000_000,
+            content: "Microsoft Basic Data",
+            uuid: usbUUID
+        )
+        let cloneB = UnmountedVolume(
+            deviceIdentifier: "disk6s2",
+            name: "BackupUSB",
+            sizeBytes: 64_000_000_000,
+            content: "Microsoft Basic Data",
+            uuid: usbUUID
+        )
+        #expect(throws: DiskVolumeError.ambiguousVolumeIdentity("BackupUSB")) {
+            _ = try DiskVolumeManager.mountArguments(for: cloneA, current: [cloneA, cloneB])
+        }
+        #expect(throws: DiskVolumeError.ambiguousVolumeIdentity("BackupUSB")) {
+            _ = try DiskVolumeManager.mountArguments(for: cloneA, current: [cloneA], mountedUUIDs: [usbUUID])
         }
     }
 }

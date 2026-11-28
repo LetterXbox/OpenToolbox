@@ -43,12 +43,14 @@ public enum SignatureKind: Equatable, Hashable, Sendable {
     case signed
     case adHoc
     case unsigned
+    case unavailable
 
     public var localizedTitle: String {
         switch self {
         case .signed: coreLocalized("Signed")
         case .adHoc: coreLocalized("Ad-hoc Signed")
         case .unsigned: coreLocalized("Unsigned")
+        case .unavailable: coreLocalized("Unavailable")
         }
     }
 }
@@ -107,6 +109,16 @@ public struct GatekeeperAssessment: Equatable, Sendable {
         self.source = source
         self.origin = origin
         self.detail = detail
+    }
+}
+
+public struct GatekeeperCheckResult: Equatable, Sendable {
+    public let assessment: GatekeeperAssessment
+    public let packageSignature: CodeSignatureInfo?
+
+    public init(assessment: GatekeeperAssessment, packageSignature: CodeSignatureInfo? = nil) {
+        self.assessment = assessment
+        self.packageSignature = packageSignature
     }
 }
 
@@ -224,13 +236,8 @@ public enum AppInspector {
 
         let signature: CodeSignatureInfo?
         if kind == .package {
-            let pkgResult = try await MacUtilityCommand.execute(
-                pkgutil, arguments: ["--check-signature", standardized.path]
-            )
-            let combined = String(decoding: pkgResult.stdout, as: UTF8.self)
-                + "\n"
-                + String(decoding: pkgResult.stderr, as: UTF8.self)
-            signature = parsePkgutilSignature(combined, exitStatus: pkgResult.status)
+            // pkgutil --check-signature can trigger online notarization lookups, so it runs on demand.
+            signature = nil
         } else {
             let detailResult = try await MacUtilityCommand.execute(
                 codesign, arguments: ["-dv", "--verbose=4", standardized.path]
@@ -238,7 +245,7 @@ public enum AppInspector {
             let detailText = String(decoding: detailResult.stderr, as: UTF8.self)
             var parsed = parseCodesignDetails(detailText, exitStatus: detailResult.status)
 
-            if parsed.kind != .unsigned {
+            if parsed.kind == .signed || parsed.kind == .adHoc {
                 let verifyResult = try await MacUtilityCommand.execute(
                     codesign, arguments: ["--verify", "--strict", standardized.path]
                 )
@@ -262,7 +269,9 @@ public enum AppInspector {
 
         var entitlements: [EntitlementEntry] = []
         var entitlementsXML: String?
-        if kind == .application || kind == .binary, signature?.kind != .unsigned {
+        if kind == .application || kind == .binary,
+           signature?.kind == .signed || signature?.kind == .adHoc
+        {
             let entResult = try await MacUtilityCommand.execute(
                 codesign, arguments: ["-d", "--entitlements", "-", "--xml", standardized.path]
             )
@@ -292,11 +301,23 @@ public enum AppInspector {
     public static func assessGatekeeper(
         at url: URL,
         kind: AppInspectionTargetKind
-    ) async throws -> GatekeeperAssessment {
+    ) async throws -> GatekeeperCheckResult {
         let standardized = url.standardizedFileURL
         guard FileManager.default.fileExists(atPath: standardized.path) else {
             throw AppInspectorError.itemNotFound(standardized.path)
         }
+
+        var packageSignature: CodeSignatureInfo?
+        if kind == .package {
+            let pkgResult = try await MacUtilityCommand.execute(
+                pkgutil, arguments: ["--check-signature", standardized.path]
+            )
+            let combined = String(decoding: pkgResult.stdout, as: UTF8.self)
+                + "\n"
+                + String(decoding: pkgResult.stderr, as: UTF8.self)
+            packageSignature = parsePkgutilSignature(combined, exitStatus: pkgResult.status)
+        }
+
         let spctlArgs: [String] = switch kind {
         case .application, .binary: ["-a", "-t", "exec", "-vv", standardized.path]
         case .package: ["-a", "-t", "install", "-vv", standardized.path]
@@ -305,7 +326,8 @@ public enum AppInspector {
         let spctlResult = try await MacUtilityCommand.execute(spctl, arguments: spctlArgs)
         let spctlText = String(decoding: spctlResult.stderr, as: UTF8.self)
             + (spctlResult.stdout.isEmpty ? "" : "\n" + String(decoding: spctlResult.stdout, as: UTF8.self))
-        return parseSpctl(spctlText, exitStatus: spctlResult.status)
+        let assessment = parseSpctl(spctlText, exitStatus: spctlResult.status)
+        return GatekeeperCheckResult(assessment: assessment, packageSignature: packageSignature)
     }
 
     public static func parseArchitectures(_ output: String) -> ArchitectureInfo? {
@@ -315,8 +337,23 @@ public enum AppInspector {
     }
 
     public static func parseCodesignDetails(_ stderr: String, exitStatus: Int32?) -> CodeSignatureInfo {
-        if stderr.localizedCaseInsensitiveContains("code object is not signed at all") {
-            return CodeSignatureInfo(kind: .unsigned)
+        let trimmedStderr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if exitStatus != 0 {
+            let hasUnsignedDiagnostic = stderr
+                .split(whereSeparator: \.isNewline)
+                .contains { rawLine in
+                    let line = rawLine.trimmingCharacters(in: .whitespaces)
+                    return line.hasSuffix(": code object is not signed at all")
+                        || line == "code object is not signed at all"
+                }
+            if hasUnsignedDiagnostic {
+                return CodeSignatureInfo(kind: .unsigned)
+            }
+            return CodeSignatureInfo(
+                kind: .unavailable,
+                verificationDetail: trimmedStderr.isEmpty ? nil : trimmedStderr
+            )
         }
 
         var identifier: String?
@@ -359,8 +396,11 @@ public enum AppInspector {
             }
         }
 
-        if exitStatus != 0 && identifier == nil && authorities.isEmpty && !isAdHoc {
-            return CodeSignatureInfo(kind: .unsigned)
+        guard identifier != nil || !authorities.isEmpty || isAdHoc || format != nil else {
+            return CodeSignatureInfo(
+                kind: .unavailable,
+                verificationDetail: trimmedStderr.isEmpty ? nil : trimmedStderr
+            )
         }
 
         let kind: SignatureKind = isAdHoc ? .adHoc : .signed
@@ -380,24 +420,29 @@ public enum AppInspector {
         var statusValue: String?
         var authorities: [String] = []
         var inCertChain = false
+        var certChainHeaderIndent = 0
 
         for rawLine in output.split(whereSeparator: \.isNewline) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            let lineString = String(rawLine)
+            let leadingSpaces = lineString.prefix { $0 == " " || $0 == "\t" }.count
+            let trimmed = lineString.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
 
             if let value = valueAfter("Status:", in: trimmed) {
                 statusValue = value
                 inCertChain = false
-            } else if trimmed.hasPrefix("Certificate Chain:") {
+            } else if trimmed == "Certificate Chain:" {
                 inCertChain = true
+                certChainHeaderIndent = leadingSpaces
             } else if inCertChain {
-                if let dotRange = trimmed.range(of: ". "),
-                   trimmed[..<dotRange.lowerBound].allSatisfy(\.isNumber)
+                if leadingSpaces <= certChainHeaderIndent && trimmed.hasSuffix(":") {
+                    inCertChain = false
+                } else if let dotRange = trimmed.range(of: ". "),
+                          !trimmed[..<dotRange.lowerBound].isEmpty,
+                          trimmed[..<dotRange.lowerBound].allSatisfy(\.isNumber)
                 {
                     let cert = String(trimmed[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
                     if !cert.isEmpty { authorities.append(cert) }
-                } else if trimmed.hasSuffix(":") {
-                    inCertChain = false
                 }
             }
         }
@@ -405,9 +450,9 @@ public enum AppInspector {
         guard let statusValue else {
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             return CodeSignatureInfo(
-                kind: .unsigned,
+                kind: .unavailable,
                 format: "XAR Installer Package",
-                isVerified: false,
+                isVerified: nil,
                 verificationDetail: trimmed.isEmpty ? nil : trimmed
             )
         }

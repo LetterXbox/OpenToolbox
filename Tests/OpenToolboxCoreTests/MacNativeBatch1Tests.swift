@@ -82,7 +82,7 @@ struct MacNativeBatch1Tests {
         #expect(PowerDiagnostics.parseLog(sample, limit: 0).isEmpty)
     }
 
-    @Test func lsofPortsParsesEscapedNamesPreservesDualStackWildcardsAndRequiresIdentity() {
+    @Test func lsofPortsParsesEscapedNamesPreservesDualStackWildcardsAndRequiresIdentity() throws {
         let sample = """
             p100
             cnode

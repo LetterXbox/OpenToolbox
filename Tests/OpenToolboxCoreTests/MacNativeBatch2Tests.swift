@@ -303,7 +303,7 @@ struct MacNativeBatch2Tests {
             "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "/tmp/Backup.dmg",
         ])
 
-        let stdin = try #require(DiskImageCreator.stdinPayload(passphrase: "s3cret!"))
+        let stdin = try #require(try DiskImageCreator.stdinPayload(passphrase: "s3cret!"))
         #expect(stdin == Data("s3cret!".utf8) + Data([0]))
         #expect(try DiskImageCreator.stdinPayload(passphrase: nil) == nil)
         #expect(throws: DiskImageError.emptyPassphrase) { _ = try DiskImageCreator.stdinPayload(passphrase: "") }

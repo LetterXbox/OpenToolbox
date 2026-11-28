@@ -9,14 +9,15 @@ enum MacUtilityCommand {
     }
 
     @MainActor
-    static func execute(_ executable: String, arguments: [String]) async throws -> Output {
+    static func execute(_ executable: String, arguments: [String], standardInput: Data? = nil) async throws -> Output {
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
+        let inputPipe = standardInput != nil ? Pipe() : nil
         let (statuses, statusContinuation) = AsyncStream<Int32>.makeStream()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = inputPipe ?? FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors
         process.terminationHandler = { child in
@@ -31,6 +32,13 @@ enum MacUtilityCommand {
             let errorReader = errors.fileHandleForReading
             async let standardOutput = read(outputReader)
             async let standardError = read(errorReader)
+            if let standardInput, let inputPipe {
+                let writer = inputPipe.fileHandleForWriting
+                await Task.detached(priority: .userInitiated) {
+                    try? writer.write(contentsOf: standardInput)
+                    try? writer.close()
+                }.value
+            }
             var iterator = statuses.makeAsyncIterator()
             let status = await iterator.next()
             let (data, diagnostics) = try await (standardOutput, standardError)
@@ -44,8 +52,8 @@ enum MacUtilityCommand {
     }
 
     @MainActor
-    static func run(_ executable: String, arguments: [String]) async throws -> Data {
-        let result = try await execute(executable, arguments: arguments)
+    static func run(_ executable: String, arguments: [String], standardInput: Data? = nil) async throws -> Data {
+        let result = try await execute(executable, arguments: arguments, standardInput: standardInput)
         guard result.status == 0 else {
             let detail = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             throw CommandError(

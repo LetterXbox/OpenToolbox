@@ -91,6 +91,14 @@ public enum ToolCatalog {
             id: "dev.coordinates", category: .developer,
             title: "Coordinate Picker", summary: "Find a place on a map and copy its latitude and longitude.",
             symbolName: "mappin.and.ellipse", keywords: ["coordinates", "latitude", "longitude", "gps", "map", "location", "geo"]),
+        ToolDescriptor(
+            id: "dev.plist", category: .developer,
+            title: "Plist Viewer", summary: "Inspect, validate, and convert Binary, XML, and JSON property lists.",
+            symbolName: "doc.badge.gearshape", keywords: ["plist", "bplist", "plutil", "xml", "json", "property list"]),
+        ToolDescriptor(
+            id: "dev.clipboard", category: .developer,
+            title: "Clipboard Inspector", summary: "Inspect raw clipboard UTI types and strip formatting to plain text.",
+            symbolName: "doc.on.clipboard", keywords: ["clipboard", "pasteboard", "uti", "plain text", "strip formatting", "pbpaste"]),
     ]
 
     // MARK: - Text & Files
@@ -141,6 +149,18 @@ public enum ToolCatalog {
             id: "docs.convert", category: .textAndFiles,
             title: "Convert Documents", summary: "Convert DOCX, DOC, RTF, HTML, ODT, TXT, and Markdown files, or export them to PDF.",
             symbolName: "doc.on.doc.fill", keywords: ["document", "convert", "docx", "rtf", "html", "odt", "txt", "markdown", "pdf"]),
+        ToolDescriptor(
+            id: "files.metadata", category: .textAndFiles,
+            title: "File Metadata & Cleanup", summary: "Inspect extended attributes, BSD flags, Spotlight metadata, and clean USB folders.",
+            symbolName: "tag.square", keywords: ["xattr", "mdls", "chflags", "dot_clean", "ds_store", "wherefroms", "metadata", "hidden", "usb"]),
+        ToolDescriptor(
+            id: "files.pkg-inspector", category: .textAndFiles,
+            title: "Package Inspector", summary: "Preview files inside .pkg installers and browse installed package receipts.",
+            symbolName: "shippingbox", keywords: ["pkg", "pkgutil", "lsbom", "installer", "receipts", "bom", "payload"]),
+        ToolDescriptor(
+            id: "files.disk-image", category: .textAndFiles,
+            title: "Create Disk Image", summary: "Package a folder into a compressed or AES-256 encrypted .dmg disk image.",
+            symbolName: "opticaldiscdrive", keywords: ["dmg", "disk image", "hdiutil", "encrypt", "aes", "archive"]),
     ]
 
     // MARK: - Images & PDF
@@ -280,6 +300,18 @@ public enum ToolCatalog {
             id: "mac.app-inspector", category: .macUtilities,
             title: "App Inspector", summary: "Inspect app architectures, code signatures, Gatekeeper status, and entitlements.",
             symbolName: "checkmark.seal", keywords: ["codesign", "spctl", "lipo", "notarization", "signature", "entitlements", "universal", "arm64", "intel", "gatekeeper"]),
+        ToolDescriptor(
+            id: "mac.local-network", category: .macUtilities,
+            title: "Local Network & DNS", summary: "Inspect DNS resolvers, system proxies, and discover Bonjour services on your LAN.",
+            symbolName: "bonjour", keywords: ["bonjour", "mdns", "dns", "scutil", "proxy", "local", "lan", "network"]),
+        ToolDescriptor(
+            id: "mac.launch-agents", category: .macUtilities,
+            title: "Launch Agents", summary: "Inspect background launch agents and daemons, and toggle user-domain agents.",
+            symbolName: "gearshape.arrow.trianglehead.2.clockwise.rotate.90", keywords: ["launchctl", "launchagents", "launchdaemons", "login items", "background", "startup", "plist"]),
+        ToolDescriptor(
+            id: "mac.quicklook", category: .macUtilities,
+            title: "Quick Look Helper", summary: "Reset Finder preview caches and render Quick Look thumbnails as PNGs.",
+            symbolName: "eye", keywords: ["qlmanage", "quicklook", "thumbnail", "preview", "finder", "cache", "reset"]),
     ]
 
     // MARK: - Media

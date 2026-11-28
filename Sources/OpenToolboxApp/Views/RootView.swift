@@ -341,6 +341,8 @@ enum ToolViewRegistry {
         case "pdf.crop": CropPDFView(tool: tool)
         case "dev.color-picker": ColorPickerView(tool: tool)
         case "dev.coordinates": CoordinatePickerView(tool: tool)
+        case "dev.plist": PlistToolView(tool: tool)
+        case "dev.clipboard": ClipboardInspectorView(tool: tool)
         case "mac.wifi": WiFiPasswordView(tool: tool)
         case "mac.permissions": ResetPermissionsView(tool: tool)
         case "text.translate": TranslateView(tool: tool)
@@ -363,6 +365,9 @@ enum ToolViewRegistry {
         case "files.archive": ArchiveToolView(tool: tool)
         case "files.batch-rename": BatchRenameView(tool: tool)
         case "files.duplicates": FindDuplicatesView(tool: tool)
+        case "files.metadata": FileMetadataView(tool: tool)
+        case "files.pkg-inspector": PackageInspectorView(tool: tool)
+        case "files.disk-image": DiskImageCreatorView(tool: tool)
         case "media.compress-video": CompressVideoView(tool: tool)
         case "media.convert": ConvertVideoView(tool: tool)
         case "media.resize-video": ResizeVideoView(tool: tool)
@@ -390,6 +395,9 @@ enum ToolViewRegistry {
         case "mac.ports-locks": PortsAndLocksView(tool: tool)
         case "mac.default-apps": DefaultAppsView(tool: tool)
         case "mac.app-inspector": AppInspectorView(tool: tool)
+        case "mac.local-network": LocalNetworkView(tool: tool)
+        case "mac.launch-agents": LaunchAgentsView(tool: tool)
+        case "mac.quicklook": QuickLookHelperView(tool: tool)
         default:
             ContentUnavailableView(
                 tool.localizedTitle,

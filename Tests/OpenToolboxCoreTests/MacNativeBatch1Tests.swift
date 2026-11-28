@@ -453,7 +453,7 @@ struct MacNativeBatch1Tests {
     }
 
     @Test func diskVolumeManagerRequiresVerifiableUUIDAndMountsByUUID() throws {
-        let usbUUID = "11111111-2222-3333-4444-555555555555"
+        let usbUUID = "1111AAAA-2222-3333-4444-555555555555"
         let apfsUUID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
 
         let plist: [String: Any] = [

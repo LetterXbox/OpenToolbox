@@ -433,6 +433,41 @@ struct MacNativeBatch1Tests {
             exitStatus: 1
         )
         #expect(pkgActuallyUnsigned.kind == .unsigned)
+
+        let confirmedNone = AppInspector.classifyEntitlementsOutput(
+            exitStatus: 0,
+            stdout: Data(),
+            stderr: Data("Executable=/Applications/Example.app/Contents/MacOS/Example\n".utf8)
+        )
+        #expect(confirmedNone.status == .loaded)
+        #expect(confirmedNone.entries.isEmpty)
+
+        let entPlist = Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>
+            """.utf8)
+        let confirmedPresent = AppInspector.classifyEntitlementsOutput(exitStatus: 0, stdout: entPlist, stderr: Data())
+        #expect(confirmedPresent.status == .loaded)
+        #expect(confirmedPresent.entries == [EntitlementEntry(key: "com.apple.security.app-sandbox", value: "true")])
+
+        let failedCodesign = AppInspector.classifyEntitlementsOutput(
+            exitStatus: 1,
+            stdout: Data(),
+            stderr: Data("codesign: permission denied\n".utf8)
+        )
+        #expect(failedCodesign.status == .unavailable("codesign: permission denied"))
+        #expect(failedCodesign.entries.isEmpty)
+
+        let malformedPlist = AppInspector.classifyEntitlementsOutput(
+            exitStatus: 0,
+            stdout: Data("not a plist".utf8),
+            stderr: Data()
+        )
+        if case .unavailable = malformedPlist.status {
+        } else {
+            Issue.record("Expected .unavailable for malformed entitlements output")
+        }
         #expect(pkgActuallyUnsigned.isVerified == nil)
 
         let entitlementsPlist = Data("""

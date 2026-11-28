@@ -134,6 +134,12 @@ public struct EntitlementEntry: Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
+public enum EntitlementsStatus: Equatable, Sendable {
+    case notApplicable
+    case loaded
+    case unavailable(String?)
+}
+
 public struct AppInspectionReport: Equatable, Sendable {
     public let url: URL
     public let name: String
@@ -144,6 +150,7 @@ public struct AppInspectionReport: Equatable, Sendable {
     public let minimumMacOS: String?
     public let architecture: ArchitectureInfo?
     public let signature: CodeSignatureInfo?
+    public let entitlementsStatus: EntitlementsStatus
     public let entitlements: [EntitlementEntry]
     public let entitlementsXML: String?
 
@@ -157,6 +164,7 @@ public struct AppInspectionReport: Equatable, Sendable {
         minimumMacOS: String?,
         architecture: ArchitectureInfo?,
         signature: CodeSignatureInfo?,
+        entitlementsStatus: EntitlementsStatus = .loaded,
         entitlements: [EntitlementEntry],
         entitlementsXML: String?
     ) {
@@ -169,6 +177,7 @@ public struct AppInspectionReport: Equatable, Sendable {
         self.minimumMacOS = minimumMacOS
         self.architecture = architecture
         self.signature = signature
+        self.entitlementsStatus = entitlementsStatus
         self.entitlements = entitlements
         self.entitlementsXML = entitlementsXML
     }
@@ -267,18 +276,27 @@ public enum AppInspector {
             signature = parsed
         }
 
+        var entitlementsStatus: EntitlementsStatus = .notApplicable
         var entitlements: [EntitlementEntry] = []
         var entitlementsXML: String?
-        if kind == .application || kind == .binary,
-           signature?.kind == .signed || signature?.kind == .adHoc
-        {
-            let entResult = try await MacUtilityCommand.execute(
-                codesign, arguments: ["-d", "--entitlements", "-", "--xml", standardized.path]
-            )
-            if entResult.status == 0, !entResult.stdout.isEmpty {
-                let parsedEnt = parseEntitlements(entResult.stdout)
-                entitlements = parsedEnt.entries
-                entitlementsXML = parsedEnt.xml
+        if kind == .application || kind == .binary {
+            switch signature?.kind {
+            case .signed, .adHoc:
+                let entResult = try await MacUtilityCommand.execute(
+                    codesign, arguments: ["-d", "--entitlements", "-", "--xml", standardized.path]
+                )
+                let classified = classifyEntitlementsOutput(
+                    exitStatus: entResult.status,
+                    stdout: entResult.stdout,
+                    stderr: entResult.stderr
+                )
+                entitlementsStatus = classified.status
+                entitlements = classified.entries
+                entitlementsXML = classified.xml
+            case .unsigned:
+                entitlementsStatus = .loaded
+            case .unavailable, nil:
+                entitlementsStatus = .unavailable(signature?.verificationDetail)
             }
         }
 
@@ -292,6 +310,7 @@ public enum AppInspector {
             minimumMacOS: minimumMacOS,
             architecture: architecture,
             signature: signature,
+            entitlementsStatus: entitlementsStatus,
             entitlements: entitlements,
             entitlementsXML: entitlementsXML
         )
@@ -518,6 +537,32 @@ public enum AppInspector {
             origin: origin,
             detail: trimmed
         )
+    }
+
+    static func classifyEntitlementsOutput(
+        exitStatus: Int32?,
+        stdout: Data,
+        stderr: Data
+    ) -> (status: EntitlementsStatus, entries: [EntitlementEntry], xml: String?) {
+        guard exitStatus == 0 else {
+            let detail = String(decoding: stderr, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (.unavailable(detail.isEmpty ? nil : detail), [], nil)
+        }
+        let trimmed = String(decoding: stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (.loaded, [], nil)
+        }
+        guard let raw = try? PropertyListSerialization.propertyList(from: stdout, format: nil),
+              let dict = raw as? [String: Any]
+        else {
+            return (.unavailable(coreLocalized("Could not parse entitlements plist output.")), [], nil)
+        }
+        let entries = dict.keys.sorted().map { key in
+            EntitlementEntry(key: key, value: describeEntitlementValue(dict[key]))
+        }
+        return (.loaded, entries, trimmed)
     }
 
     public static func parseEntitlements(_ data: Data) -> (entries: [EntitlementEntry], xml: String?) {

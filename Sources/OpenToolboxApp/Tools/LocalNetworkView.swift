@@ -116,7 +116,7 @@ struct LocalNetworkView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     ForEach(standardResolvers) { resolver in
-                                        resolverCard(resolver)
+                                        resolverCard(resolver, showSectionBadge: !showSectionHeaders)
                                     }
                                 }
                                 if !scopedResolvers.isEmpty {
@@ -127,7 +127,7 @@ struct LocalNetworkView: View {
                                             .padding(.top, 4)
                                     }
                                     ForEach(scopedResolvers) { resolver in
-                                        resolverCard(resolver)
+                                        resolverCard(resolver, showSectionBadge: !showSectionHeaders)
                                     }
                                 }
                             }
@@ -209,14 +209,16 @@ struct LocalNetworkView: View {
         }
     }
 
-    private func resolverCard(_ resolver: DNSResolverInfo) -> some View {
+    private func resolverCard(_ resolver: DNSResolverInfo, showSectionBadge: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(L("Resolver #\(String(resolver.number))")).fontWeight(.medium)
-                Badge(
-                    text: resolver.section == "Scoped" ? L("Scoped") : L("Standard"),
-                    tint: resolver.section == "Scoped" ? .blue : .secondary
-                )
+                if showSectionBadge {
+                    Badge(
+                        text: resolver.section == "Scoped" ? L("Scoped") : L("Standard"),
+                        tint: resolver.section == "Scoped" ? .blue : .secondary
+                    )
+                }
                 if let iface = resolver.interfaceName {
                     Badge(text: iface, tint: .secondary)
                 }

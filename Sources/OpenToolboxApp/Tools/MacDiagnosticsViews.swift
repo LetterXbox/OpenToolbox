@@ -250,12 +250,17 @@ struct SleepWakeDiagnosticsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ErrorMessage(text: message)
-        case .loaded:
+        case .loaded(let allEvents):
             Pane(L("Recent events"), accessory: {
                 Badge(text: L("\(displayedEvents.count)"), tint: .secondary)
             }) {
                 if displayedEvents.isEmpty {
-                    Text(L("No sleep or wake events found in recent power logs.")).foregroundStyle(.secondary)
+                    Text(
+                        allEvents.isEmpty
+                            ? L("No sleep or wake events found in recent power logs.")
+                            : L("No events match this filter.")
+                    )
+                    .foregroundStyle(.secondary)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {

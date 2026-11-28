@@ -185,34 +185,45 @@ struct AppInspectorView: View {
                             }
                         }
 
-                        Pane(L("Entitlements"), accessory: {
-                            Badge(text: L("\(report.entitlements.count)"), tint: .secondary)
-                            if let xml = report.entitlementsXML, !report.entitlements.isEmpty {
-                                CopyButton(text: xml, label: L("Copy XML"))
+                        switch report.entitlementsStatus {
+                        case .notApplicable:
+                            EmptyView()
+                        case .unavailable(let detail):
+                            Pane(L("Entitlements"), accessory: {
+                                Badge(text: L("Unavailable"), tint: .orange)
+                            }) {
+                                ErrorMessage(text: detail ?? L("Could not inspect entitlements."))
                             }
-                        }) {
-                            if report.entitlements.isEmpty {
-                                Text(L("No entitlements.")).foregroundStyle(.secondary)
-                            } else {
-                                if report.entitlements.count > 6 {
-                                    TextField(L("Filter entitlements"), text: $entitlementQuery)
-                                        .textFieldStyle(.roundedBorder)
+                        case .loaded:
+                            Pane(L("Entitlements"), accessory: {
+                                Badge(text: L("\(report.entitlements.count)"), tint: .secondary)
+                                if let xml = report.entitlementsXML, !report.entitlements.isEmpty {
+                                    CopyButton(text: xml, label: L("Copy XML"))
                                 }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(filteredEntitlements) { item in
-                                        HStack(alignment: .top, spacing: 12) {
-                                            Text(item.key)
-                                                .font(.callout.monospaced())
-                                                .textSelection(.enabled)
-                                            Spacer()
-                                            Text(item.value)
-                                                .font(.callout.monospaced())
-                                                .foregroundStyle(.secondary)
-                                                .multilineTextAlignment(.trailing)
-                                                .textSelection(.enabled)
+                            }) {
+                                if report.entitlements.isEmpty {
+                                    Text(L("No entitlements.")).foregroundStyle(.secondary)
+                                } else {
+                                    if report.entitlements.count > 6 {
+                                        TextField(L("Filter entitlements"), text: $entitlementQuery)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        ForEach(filteredEntitlements) { item in
+                                            HStack(alignment: .top, spacing: 12) {
+                                                Text(item.key)
+                                                    .font(.callout.monospaced())
+                                                    .textSelection(.enabled)
+                                                Spacer()
+                                                Text(item.value)
+                                                    .font(.callout.monospaced())
+                                                    .foregroundStyle(.secondary)
+                                                    .multilineTextAlignment(.trailing)
+                                                    .textSelection(.enabled)
+                                            }
+                                            .padding(8)
+                                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                                         }
-                                        .padding(8)
-                                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                                     }
                                 }
                             }

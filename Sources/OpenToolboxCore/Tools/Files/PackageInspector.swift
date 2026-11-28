@@ -129,12 +129,30 @@ public enum PackageInspector {
             scanExpandedComponents(stagingRoot: stagingRoot, expandedSubdirName: "expanded", bomCopiesDir: bomCopiesDir)
         }.value
 
+        let components = try await buildComponents(from: scanned) { bomURL in
+            try await MacUtilityCommand.run(lsbom, arguments: ["-s", bomURL.path])
+        }
+
+        return PackageFileInspection(url: standardized, components: components)
+    }
+
+    static func buildComponents(
+        from scanned: [ScannedComponent],
+        runLsbom: (URL) async throws -> Data
+    ) async throws -> [PackageComponentInfo] {
         var components: [PackageComponentInfo] = []
         for item in scanned {
             var files: [String] = []
+            var unavailableReason = item.bomUnavailableReason
             if let bomURL = item.verifiedBomURL {
-                let bomData = try await MacUtilityCommand.run(lsbom, arguments: ["-s", bomURL.path])
-                files = parseLsbomOutput(String(decoding: bomData, as: UTF8.self))
+                do {
+                    let bomData = try await runLsbom(bomURL)
+                    files = parseLsbomOutput(String(decoding: bomData, as: UTF8.self))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    unavailableReason = coreLocalized("File list unavailable: \(error.localizedDescription)")
+                }
             }
             let identifier = item.info?.identifier ?? item.name
             components.append(PackageComponentInfo(
@@ -144,16 +162,12 @@ public enum PackageInspector {
                 payloadFileCount: item.info?.payloadFileCount,
                 payloadKB: item.info?.payloadKB,
                 files: files,
-                bomUnavailableReason: item.bomUnavailableReason
+                bomUnavailableReason: unavailableReason
             ))
         }
-
-        return PackageFileInspection(
-            url: standardized,
-            components: components.sorted {
-                $0.identifier.localizedStandardCompare($1.identifier) == .orderedAscending
-            }
-        )
+        return components.sorted {
+            $0.identifier.localizedStandardCompare($1.identifier) == .orderedAscending
+        }
     }
 
     @MainActor

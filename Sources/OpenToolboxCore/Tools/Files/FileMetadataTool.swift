@@ -579,18 +579,17 @@ public enum FileMetadataTool {
 
         let sidecarFD = openat(parentFD, staged, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard sidecarFD >= 0 else { return restore() }
+        defer { close(sidecarFD) }
+
         var moved = stat()
-        let statOK = fstat(sidecarFD, &moved) == 0
-        guard statOK,
+        guard fstat(sidecarFD, &moved) == 0,
               (moved.st_mode & S_IFMT) == S_IFREG,
               FileIdentity(moved) == expectedSidecarIdentity,
               moved.st_size <= maxAppleDoubleReadBytes,
               let sidecarData = readRegularFD(sidecarFD, maxBytes: maxAppleDoubleReadBytes)
         else {
-            close(sidecarFD)
             return restore()
         }
-        close(sidecarFD)
 
         guard let parsed = parseAppleDouble(sidecarData) else {
             return restore()
@@ -640,6 +639,27 @@ public enum FileMetadataTool {
         guard fstatat(parentFD, companionName, &postCompStat, AT_SYMLINK_NOFOLLOW) == 0,
               ((postCompStat.st_mode & S_IFMT) == S_IFREG || (postCompStat.st_mode & S_IFMT) == S_IFDIR),
               FileIdentity(postCompStat) == expectedCompanionIdentity
+        else {
+            return restore(
+                extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
+            )
+        }
+
+        var postSidecarStat = stat()
+        var stagedEntryStat = stat()
+        guard fstat(sidecarFD, &postSidecarStat) == 0,
+              (postSidecarStat.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(postSidecarStat) == expectedSidecarIdentity,
+              postSidecarStat.st_size == moved.st_size,
+              postSidecarStat.st_mtimespec.tv_sec == moved.st_mtimespec.tv_sec,
+              postSidecarStat.st_mtimespec.tv_nsec == moved.st_mtimespec.tv_nsec,
+              postSidecarStat.st_ctimespec.tv_sec == moved.st_ctimespec.tv_sec,
+              postSidecarStat.st_ctimespec.tv_nsec == moved.st_ctimespec.tv_nsec,
+              fstatat(parentFD, staged, &stagedEntryStat, AT_SYMLINK_NOFOLLOW) == 0,
+              (stagedEntryStat.st_mode & S_IFMT) == S_IFREG,
+              FileIdentity(stagedEntryStat) == expectedSidecarIdentity,
+              lseek(sidecarFD, 0, SEEK_SET) == 0,
+              readRegularFD(sidecarFD, maxBytes: maxAppleDoubleReadBytes) == sidecarData
         else {
             return restore(
                 extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)

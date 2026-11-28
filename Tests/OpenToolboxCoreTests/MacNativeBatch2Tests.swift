@@ -658,6 +658,36 @@ struct MacNativeBatch2Tests {
             #expect(FileManager.default.fileExists(atPath: unlinkSidecar.path))
             let afterUnlinkFail = try FileMetadataTool.inspect(at: unlinkTarget)
             #expect(afterUnlinkFail.attributes.contains { $0.name == "com.apple.ResourceFork" && $0.data == concurrentValue })
+
+            let sidecarEditDir = directory.appending(path: "SidecarEdit", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: sidecarEditDir, withIntermediateDirectories: true)
+            let sidecarEditTarget = sidecarEditDir.appending(path: "doc.pdf")
+            let sidecarEditFile = sidecarEditDir.appending(path: "._doc.pdf")
+            try Data("pdf".utf8).write(to: sidecarEditTarget)
+            let initialSidecarBytes = makeAppleDouble(resourceFork: Data("old-rsrc".utf8))
+            let updatedSidecarBytes = makeAppleDouble(resourceFork: Data("new-rsrc-updated".utf8))
+            try initialSidecarBytes.write(to: sidecarEditFile)
+
+            let openWriterFD = open(sidecarEditFile.path, O_RDWR)
+            try #require(openWriterFD >= 0)
+            defer { close(openWriterFD) }
+
+            let sidecarEditScan = try FileMetadataTool.scanCleanupFolder(at: sidecarEditDir)
+            let sidecarEditOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(
+                from: sidecarEditScan,
+                hooks: FileMetadataTool.AppleDoubleMergeHooks(beforeCommit: { _ in
+                    _ = lseek(openWriterFD, 0, SEEK_SET)
+                    _ = ftruncate(openWriterFD, 0)
+                    _ = updatedSidecarBytes.withUnsafeBytes { raw in
+                        Darwin.write(openWriterFD, raw.baseAddress, raw.count)
+                    }
+                })
+            )
+            #expect(sidecarEditOutcome.cleaned == 0)
+            #expect(sidecarEditOutcome.skipped == 1)
+            #expect(sidecarEditOutcome.warnings.first?.contains("com.apple.ResourceFork") == true)
+            #expect(FileManager.default.fileExists(atPath: sidecarEditFile.path))
+            #expect(try Data(contentsOf: sidecarEditFile) == updatedSidecarBytes)
         }
     }
 
@@ -726,6 +756,62 @@ struct MacNativeBatch2Tests {
             #expect(oversizedScanned.count == 1)
             #expect(oversizedScanned.first?.verifiedBomURL == nil)
             #expect(oversizedScanned.first?.bomUnavailableReason != nil)
+
+            let healthyBom = boms.appending(path: "healthy.bom")
+            let brokenBom = boms.appending(path: "broken.bom")
+            let built = try await PackageInspector.buildComponents(
+                from: [
+                    PackageInspector.ScannedComponent(
+                        name: "Broken.pkg",
+                        info: parsed,
+                        verifiedBomURL: brokenBom,
+                        bomUnavailableReason: nil
+                    ),
+                    PackageInspector.ScannedComponent(
+                        name: "Healthy.pkg",
+                        info: PackageInspector.ParsedPackageInfo(
+                            identifier: "com.example.healthy",
+                            version: "1.0",
+                            installLocation: "/Applications",
+                            payloadFileCount: 1,
+                            payloadKB: 4
+                        ),
+                        verifiedBomURL: healthyBom,
+                        bomUnavailableReason: nil
+                    ),
+                ],
+                runLsbom: { url in
+                    if url == brokenBom {
+                        throw NSError(
+                            domain: "PackageInspectorTest",
+                            code: 1,
+                            userInfo: [NSLocalizedDescriptionKey: "corrupt bom"]
+                        )
+                    }
+                    return Data(".\n./Healthy.app\n".utf8)
+                }
+            )
+            #expect(built.count == 2)
+            let healthyComp = try #require(built.first { $0.identifier == "com.example.healthy" })
+            let brokenComp = try #require(built.first { $0.identifier == "com.example.tool" })
+            #expect(healthyComp.files == ["Healthy.app"])
+            #expect(healthyComp.bomUnavailableReason == nil)
+            #expect(brokenComp.files.isEmpty)
+            #expect(brokenComp.bomUnavailableReason?.contains("corrupt bom") == true)
+
+            await #expect(throws: CancellationError.self) {
+                _ = try await PackageInspector.buildComponents(
+                    from: [
+                        PackageInspector.ScannedComponent(
+                            name: "Cancel.pkg",
+                            info: parsed,
+                            verifiedBomURL: brokenBom,
+                            bomUnavailableReason: nil
+                        ),
+                    ],
+                    runLsbom: { _ in throw CancellationError() }
+                )
+            }
         }
 
         #expect(PackageInspector.isValidReceiptID("com.apple.pkg.CLTools") == true)
@@ -823,6 +909,21 @@ struct MacNativeBatch2Tests {
         #expect(pasteboard.string(forType: .string) == "newer-secret")
 
         let currentSnapshot = ClipboardInspector.capture(from: pasteboard)
+        let negativeIndexEntry = ClipboardTypeEntry(
+            itemIndex: -1,
+            typeIdentifier: NSPasteboard.PasteboardType.string.rawValue,
+            displayName: "Plain Text",
+            isImage: false
+        )
+        let negativeResult = ClipboardInspector.loadPreview(
+            for: negativeIndexEntry,
+            expectedChangeCount: currentSnapshot.changeCount,
+            from: pasteboard
+        )
+        if case .unavailable = negativeResult {
+        } else {
+            Issue.record("Expected .unavailable for negative clipboard itemIndex")
+        }
         #expect(ClipboardInspector.clear(expectedChangeCount: currentSnapshot.changeCount, on: pasteboard) == .succeeded)
         #expect(pasteboard.pasteboardItems?.isEmpty != false)
 

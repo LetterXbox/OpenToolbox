@@ -117,7 +117,7 @@ public enum ClipboardInspector {
         guard pasteboard.changeCount == expectedChangeCount else {
             return .clipboardChanged
         }
-        guard let items = pasteboard.pasteboardItems, entry.itemIndex < items.count else {
+        guard let items = pasteboard.pasteboardItems, items.indices.contains(entry.itemIndex) else {
             return .unavailable
         }
         let type = NSPasteboard.PasteboardType(entry.typeIdentifier)

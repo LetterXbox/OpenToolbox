@@ -94,7 +94,7 @@ public enum PackageInspector {
             && id.unicodeScalars.allSatisfy { $0.isASCII && allowed.contains($0) }
     }
 
-    private struct ScannedComponent: Sendable {
+    struct ScannedComponent: Sendable {
         let name: String
         let info: ParsedPackageInfo?
         let verifiedBomURL: URL?

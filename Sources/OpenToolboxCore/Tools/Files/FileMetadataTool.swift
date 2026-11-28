@@ -355,11 +355,13 @@ public enum FileMetadataTool {
 
     struct AppleDoubleMergeHooks {
         var beforeCommit: ((URL) -> Void)?
+        var onVerifyChunkRead: (() -> Void)?
         var writeAttribute: (Int32, String, Data) -> Int32
         var unlinkStaged: (Int32, String) -> Int32
 
         init(
             beforeCommit: ((URL) -> Void)? = nil,
+            onVerifyChunkRead: (() -> Void)? = nil,
             writeAttribute: @escaping (Int32, String, Data) -> Int32 = { fd, name, data in
                 data.withUnsafeBytes {
                     fsetxattr(fd, name, $0.baseAddress, $0.count, 0, XATTR_CREATE)
@@ -370,6 +372,7 @@ public enum FileMetadataTool {
             }
         ) {
             self.beforeCommit = beforeCommit
+            self.onVerifyChunkRead = onVerifyChunkRead
             self.writeAttribute = writeAttribute
             self.unlinkStaged = unlinkStaged
         }
@@ -635,10 +638,12 @@ public enum FileMetadataTool {
 
         hooks.beforeCommit?(companionURL)
 
-        var postCompStat = stat()
-        guard fstatat(parentFD, companionName, &postCompStat, AT_SYMLINK_NOFOLLOW) == 0,
-              ((postCompStat.st_mode & S_IFMT) == S_IFREG || (postCompStat.st_mode & S_IFMT) == S_IFDIR),
-              FileIdentity(postCompStat) == expectedCompanionIdentity
+        guard lseek(sidecarFD, 0, SEEK_SET) == 0,
+              readRegularFD(
+                  sidecarFD,
+                  maxBytes: maxAppleDoubleReadBytes,
+                  onChunkRead: hooks.onVerifyChunkRead
+              ) == sidecarData
         else {
             return restore(
                 extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
@@ -647,6 +652,7 @@ public enum FileMetadataTool {
 
         var postSidecarStat = stat()
         var stagedEntryStat = stat()
+        var postCompStat = stat()
         guard fstat(sidecarFD, &postSidecarStat) == 0,
               (postSidecarStat.st_mode & S_IFMT) == S_IFREG,
               FileIdentity(postSidecarStat) == expectedSidecarIdentity,
@@ -658,8 +664,9 @@ public enum FileMetadataTool {
               fstatat(parentFD, staged, &stagedEntryStat, AT_SYMLINK_NOFOLLOW) == 0,
               (stagedEntryStat.st_mode & S_IFMT) == S_IFREG,
               FileIdentity(stagedEntryStat) == expectedSidecarIdentity,
-              lseek(sidecarFD, 0, SEEK_SET) == 0,
-              readRegularFD(sidecarFD, maxBytes: maxAppleDoubleReadBytes) == sidecarData
+              fstatat(parentFD, companionName, &postCompStat, AT_SYMLINK_NOFOLLOW) == 0,
+              ((postCompStat.st_mode & S_IFMT) == S_IFREG || (postCompStat.st_mode & S_IFMT) == S_IFDIR),
+              FileIdentity(postCompStat) == expectedCompanionIdentity
         else {
             return restore(
                 extraWarning: partialWriteWarning(companionName: companionName, writtenNames: writtenNames)
@@ -902,7 +909,11 @@ public enum FileMetadataTool {
             | UInt32(data[offset + 3])
     }
 
-    private static func readRegularFD(_ fd: Int32, maxBytes: Int) -> Data? {
+    private static func readRegularFD(
+        _ fd: Int32,
+        maxBytes: Int,
+        onChunkRead: (() -> Void)? = nil
+    ) -> Data? {
         var result = Data()
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while true {
@@ -912,6 +923,7 @@ public enum FileMetadataTool {
             if count > 0 {
                 if result.count + count > maxBytes { return nil }
                 result.append(buffer, count: count)
+                onChunkRead?()
             } else if count == 0 {
                 return result
             } else if errno == EINTR {

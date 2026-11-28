@@ -688,6 +688,42 @@ struct MacNativeBatch2Tests {
             #expect(sidecarEditOutcome.warnings.first?.contains("com.apple.ResourceFork") == true)
             #expect(FileManager.default.fileExists(atPath: sidecarEditFile.path))
             #expect(try Data(contentsOf: sidecarEditFile) == updatedSidecarBytes)
+
+            let midReadDir = directory.appending(path: "MidReadEdit", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: midReadDir, withIntermediateDirectories: true)
+            let midReadTarget = midReadDir.appending(path: "big.bin")
+            let midReadSidecar = midReadDir.appending(path: "._big.bin")
+            try Data("bin".utf8).write(to: midReadTarget)
+            let largeRsrc = Data(repeating: 0x41, count: 24_576)
+            let largeSidecarBytes = makeAppleDouble(resourceFork: largeRsrc)
+            try largeSidecarBytes.write(to: midReadSidecar)
+
+            let midReadWriterFD = open(midReadSidecar.path, O_RDWR)
+            try #require(midReadWriterFD >= 0)
+            defer { close(midReadWriterFD) }
+
+            let midReadScan = try FileMetadataTool.scanCleanupFolder(at: midReadDir)
+            var chunkReads = 0
+            let patchBytes: [UInt8] = [0x42, 0x42, 0x42, 0x42]
+            let midReadOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(
+                from: midReadScan,
+                hooks: FileMetadataTool.AppleDoubleMergeHooks(onVerifyChunkRead: {
+                    chunkReads += 1
+                    if chunkReads == 1 {
+                        _ = patchBytes.withUnsafeBytes { raw in
+                            Darwin.pwrite(midReadWriterFD, raw.baseAddress, raw.count, 38)
+                        }
+                    }
+                })
+            )
+            #expect(chunkReads >= 2)
+            #expect(midReadOutcome.cleaned == 0)
+            #expect(midReadOutcome.skipped == 1)
+            #expect(midReadOutcome.warnings.first?.contains("com.apple.ResourceFork") == true)
+            #expect(FileManager.default.fileExists(atPath: midReadSidecar.path))
+            let preservedMidRead = try Data(contentsOf: midReadSidecar)
+            #expect(preservedMidRead.count == largeSidecarBytes.count)
+            #expect(Array(preservedMidRead[38..<42]) == patchBytes)
         }
     }
 

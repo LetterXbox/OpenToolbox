@@ -127,6 +127,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSMicrophoneUsageDescription</key><string>Record Audio and Record Screen record from the microphone you choose.</string>
     <key>NSLocationUsageDescription</key><string>Wi-Fi Password uses Location Services only to read the name of the Wi-Fi network this Mac is joined to.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Wi-Fi Password uses Location Services only to read the name of the Wi-Fi network this Mac is joined to.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Local Network &amp; DNS scans your local network for Bonjour services when you click Scan Local Network.</string>
 </dict>
 </plist>
 PLIST

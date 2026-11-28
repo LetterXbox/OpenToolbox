@@ -7,23 +7,35 @@ struct EjectDisksView: View {
     let tool: ToolDescriptor
 
     private struct Failure: Identifiable, Sendable {
-        let volume: MountedVolume
+        let volumeName: String
         let reason: String
-        var id: URL { volume.id }
+        var id: String { "\(volumeName)-\(reason)" }
     }
 
     @State private var volumes: [MountedVolume] = []
+    @State private var unmountedVolumes: [UnmountedVolume] = []
+    @State private var unmountedError: String?
     @State private var pendingVolumes: [MountedVolume] = []
     @State private var failures: [Failure] = []
+    @State private var statusMessage: String?
     @State private var confirmEject = false
-    @State private var isEjecting = false
-    @State private var didEject = false
+    @State private var isWorking = false
+    @State private var refreshTask: Task<Void, Never>?
+    @State private var refreshRequestID = UUID()
 
     var body: some View {
         ToolPage(tool: tool) {
-            Pane(L("Ejectable volumes"), accessory: {
+            Pane(L("Mounted volumes"), accessory: {
+                if !volumes.isEmpty {
+                    Button(L("Eject All"), systemImage: "eject") {
+                        pendingVolumes = volumes
+                        confirmEject = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isWorking)
+                }
                 Button(L("Refresh"), systemImage: "arrow.clockwise") { refresh() }
-                    .disabled(isEjecting)
+                    .disabled(isWorking)
             }) {
                 if volumes.isEmpty {
                     Text(L("No ejectable or external volumes are mounted.")).foregroundStyle(.secondary)
@@ -31,16 +43,61 @@ struct EjectDisksView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(volumes) { volume in
-                                HStack {
+                                HStack(spacing: 10) {
                                     Image(systemName: "externaldrive")
-                                    VStack(alignment: .leading) {
-                                        Text(volume.name)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(volume.name).fontWeight(.medium)
                                         Text(volume.url.path).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     if let bytes = volume.capacityBytes {
                                         Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
                                             .foregroundStyle(.secondary)
+                                    }
+                                    Button(L("Unmount")) { unmount(volume) }
+                                        .disabled(isWorking)
+                                    Button(L("Eject")) { eject([volume]) }
+                                        .disabled(isWorking)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Pane(L("Unmounted external volumes")) {
+                if let unmountedError {
+                    ErrorMessage(text: unmountedError)
+                }
+                if unmountedVolumes.isEmpty && unmountedError == nil {
+                    Text(L("No unmounted external volumes found.")).foregroundStyle(.secondary)
+                } else if !unmountedVolumes.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(unmountedVolumes) { volume in
+                                HStack(spacing: 10) {
+                                    Image(systemName: "externaldrive.badge.minus")
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(volume.name).fontWeight(.medium)
+                                        HStack(spacing: 6) {
+                                            Text(volume.deviceIdentifier).font(.caption.monospaced())
+                                            if let content = volume.content {
+                                                Text("· \(content)").font(.caption)
+                                            }
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if let bytes = volume.sizeBytes {
+                                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if volume.canMount {
+                                        Button(L("Mount")) { mount(volume) }
+                                            .disabled(isWorking)
+                                    } else {
+                                        Badge(text: L("No UUID"), tint: .secondary)
                                     }
                                 }
                             }
@@ -49,24 +106,18 @@ struct EjectDisksView: View {
                 }
             }
 
-            if isEjecting {
-                ProgressView(L("Ejecting volumes…"))
-            } else if !volumes.isEmpty {
-                Button(L("Eject All"), systemImage: "eject") {
-                    pendingVolumes = volumes
-                    confirmEject = true
-                }
-                .buttonStyle(.borderedProminent)
+            if isWorking {
+                ProgressView().controlSize(.small)
             }
 
-            if didEject, failures.isEmpty {
-                Label(L("Selected volumes are no longer mounted."), systemImage: "checkmark.circle")
+            if let statusMessage, failures.isEmpty {
+                Label(statusMessage, systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
             } else if !failures.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(failures) { failure in
-                            ErrorMessage(text: L("Could not eject \(failure.volume.name): \(failure.reason)"))
+                            ErrorMessage(text: L("\(failure.volumeName): \(failure.reason)"))
                         }
                     }
                 }
@@ -74,47 +125,104 @@ struct EjectDisksView: View {
             }
         }
         .onAppear { refresh() }
+        .onDisappear {
+            refreshRequestID = UUID()
+            refreshTask?.cancel()
+        }
         .confirmationDialog(L("Eject the listed volumes?"), isPresented: $confirmEject, titleVisibility: .visible) {
             Button(L("Eject All"), role: .destructive) { eject(pendingVolumes) }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
             Text(L("Close files on these volumes before continuing."))
         }
-        .reportsActivity(isEjecting)
+        .reportsActivity(isWorking)
     }
 
     private func refresh() {
         volumes = MountedVolume.ejectCandidates(from: MountedVolume.mounted())
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        refreshTask?.cancel()
+        let requestID = UUID()
+        refreshRequestID = requestID
+        unmountedError = nil
+        refreshTask = Task {
+            do {
+                let loaded = try await DiskVolumeManager.unmountedExternalVolumes()
+                guard refreshRequestID == requestID else { return }
+                unmountedVolumes = loaded
+                unmountedError = nil
+            } catch is CancellationError {
+            } catch {
+                guard refreshRequestID == requestID else { return }
+                unmountedError = error.localizedDescription
+            }
+        }
     }
 
     private func eject(_ selected: [MountedVolume]) {
-        guard !isEjecting else { return }
-        isEjecting = true
+        guard !isWorking else { return }
+        isWorking = true
         failures = []
-        didEject = false
+        statusMessage = nil
         Task {
+            defer { isWorking = false }
             failures = await Task.detached(priority: .userInitiated) {
                 Self.ejectSelected(selected)
             }.value
             refresh()
-            isEjecting = false
-            didEject = true
+            if failures.isEmpty {
+                statusMessage = selected.count == 1
+                    ? L("Ejected \(selected[0].name).")
+                    : L("Selected volumes are no longer mounted.")
+            }
+        }
+    }
+
+    private func unmount(_ volume: MountedVolume) {
+        guard !isWorking else { return }
+        isWorking = true
+        failures = []
+        statusMessage = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await DiskVolumeManager.unmount(volume)
+                statusMessage = L("Unmounted \(volume.name).")
+            } catch {
+                failures = [Failure(volumeName: volume.name, reason: error.localizedDescription)]
+            }
+            refresh()
+        }
+    }
+
+    private func mount(_ volume: UnmountedVolume) {
+        guard !isWorking else { return }
+        isWorking = true
+        failures = []
+        statusMessage = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await DiskVolumeManager.mount(volume)
+                statusMessage = L("Mounted \(volume.name).")
+            } catch {
+                failures = [Failure(volumeName: volume.name, reason: error.localizedDescription)]
+            }
+            refresh()
         }
     }
 
     private nonisolated static func ejectSelected(_ selected: [MountedVolume]) -> [Failure] {
         selected.compactMap { volume in
-            // One device can host multiple volumes. A previous eject may have unmounted this one.
             guard let current = MountedVolume.mounted().first(where: { $0.url == volume.url }) else { return nil }
             guard current == volume, !MountedVolume.ejectCandidates(from: [current]).isEmpty else {
-                return Failure(volume: volume, reason: L("The mounted volume changed. Refresh and try again."))
+                return Failure(volumeName: volume.name, reason: L("The mounted volume changed. Refresh and try again."))
             }
             do {
                 try NSWorkspace.shared.unmountAndEjectDevice(at: volume.url)
                 return nil
             } catch {
-                return Failure(volume: volume, reason: error.localizedDescription)
+                return Failure(volumeName: volume.name, reason: error.localizedDescription)
             }
         }
     }

@@ -5,7 +5,7 @@
 <h1 align="center">OpenToolbox</h1>
 
 <p align="center">
-  <strong>74 everyday developer, text, image, PDF, media, and Mac utilities in one native macOS app.</strong>
+  <strong>86 everyday developer, text, image, PDF, media, and Mac utilities in one native macOS app.</strong>
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@ OpenToolbox is a Swift and SwiftUI utility suite for macOS 15+. Built-in tools r
 
 - **Native macOS 15+.** Built with Swift, SwiftUI, and Apple frameworks with no Electron or web wrappers, packaged as a universal binary for Apple silicon and Intel.
 - **Offline by default.** No accounts, telemetry, or file uploads. Built-in tools, including Translate, Transcribe, Summarize, and offline PDF conversion, process data locally on your Mac.
-- **Originals untouched.** Exporting tools write collision-safe copies into `<output folder>/<yyyy-MM-dd>/<tool>/`. Existing files change only when you choose an in-place action (Batch Rename's **Rename in place** mode with undo, Find Duplicates moving selected copies to Trash, or Quarantine Helper).
+- **Originals untouched.** Exporting tools write collision-safe copies into `<output folder>/<yyyy-MM-dd>/<tool>/`. Existing files change only when you choose an in-place action (Batch Rename's **Rename in place** mode with undo, Find Duplicates moving selected copies to Trash, Quarantine Helper, or File Metadata & Cleanup removing extended attributes, toggling file flags, or cleaning `.DS_Store` and AppleDouble files).
 - **On-demand engines.** Built-in tools need no extra downloads. Tools backed by external CLI binaries start disabled in the **Tool Catalog** and download pinned, SHA-256-verified builds only when you install them in **Engine Manager**.
 - **Multi-window workflow.** Each window keeps its own tool state and `⌘K` **Quick Open** palette. Background jobs continue when you switch tools, and **Settings → General** adds optional menu bar mode, global `⌃⌥K` Quick Open, and launch at login (all off by default).
 
@@ -51,12 +51,12 @@ shasum -a 256 OpenToolbox-<version>-macOS-universal.dmg
 
 ## Tools
 
-OpenToolbox includes 74 tools across five categories:
+OpenToolbox includes 86 tools across five categories:
 
-- **Developer (15).** JSON Formatter, Base64 / Hex, Hash Generator, UUID Generator, JWT Decoder, Timestamp Converter, Diff Checker, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV ↔ JSON, Color Picker, and Coordinate Picker.
-- **Text & Files (11).** Word Counter, Case Converter, QR Code, Batch Rename, Find Duplicates, Translate, Text to Speech, Transcribe, Summarize, Zip & Unzip (`7zz`), and Convert Documents.
+- **Developer (17).** JSON Formatter, Base64 / Hex, Hash Generator, UUID Generator, JWT Decoder, Timestamp Converter, Diff Checker, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV ↔ JSON, Color Picker, Coordinate Picker, Plist Viewer, and Clipboard Inspector.
+- **Text & Files (14).** Word Counter, Case Converter, QR Code, Batch Rename, Find Duplicates, Translate, Text to Speech, Transcribe, Summarize, Zip & Unzip (`7zz`), Convert Documents, File Metadata & Cleanup, Package Inspector, and Create Disk Image.
 - **Images & PDF (19).** Convert Images, Strip EXIF, Remove Background, Blur Faces, Extract Text (OCR), Organize PDFs, Images ↔ PDF, Watermark, Compress Images, Crop PDF, PDF Password, Fill & Flatten Forms, Scan Document, Web Page to PDF, Compress PDF (`ghostscript`), Markdown to PDF, Word to PDF, PowerPoint to PDF, and Excel to PDF.
-- **Mac Utilities (9).** Keep Awake, Battery Health, Network Speed Test, Disk Speed Test, Eject All Disks, Quarantine Helper, Hidden Settings, Wi-Fi Password, and Reset Permissions.
+- **Mac Utilities (16).** Keep Awake, Battery Health, Network Speed Test, Disk Speed Test, Disks & Volumes, Quarantine Helper, Hidden Settings, Wi-Fi Password, Reset Permissions, Sleep & Wake Diagnostics, Ports & File Locks, Default Apps, App Inspector, Local Network & DNS, Launch Agents, and Quick Look Helper.
 - **Media (20).** Record Screen, Record Audio, Trim Audio, Extract Frames, and 16 on-demand tools using `ffmpeg`, `ffprobe`, or `yt-dlp`: Compress Video, Convert Video, Resize Video, Crop & Rotate Video, Trim Video, Merge Videos, Mute Video, Replace Audio, Change Video Speed, Video to GIF, Burn In Subtitles, Media Info, Convert Audio, Extract Audio, Clean Up Audio, and Download Video.
 
 ### On-demand engines
@@ -79,6 +79,8 @@ OpenToolbox collects no telemetry and never uploads your files. It connects to t
 - Running Network Speed Test
 - Viewing or searching the Apple Maps view in Coordinate Picker
 - Clicking **Find Network Scanners** in Scan Document
+- Clicking **Check Gatekeeper** in App Inspector
+- Clicking **Scan Local Network** in Local Network & DNS
 - Checking for or downloading updates (daily checks and automatic downloads are off by default)
 
 On first use of a language, macOS may download an on-device language pack for Translate and (on macOS 26+) Transcribe.

@@ -138,7 +138,7 @@ public enum PackageInspector {
 
     static func buildComponents(
         from scanned: [ScannedComponent],
-        runLsbom: (URL) async throws -> Data
+        runLsbom: @Sendable (URL) async throws -> Data
     ) async throws -> [PackageComponentInfo] {
         var components: [PackageComponentInfo] = []
         for item in scanned {

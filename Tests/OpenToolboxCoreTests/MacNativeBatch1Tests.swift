@@ -407,6 +407,7 @@ struct MacNativeBatch1Tests {
         )
         #expect(pkgNamedUnsigned.kind == .signed)
         #expect(pkgNamedUnsigned.isVerified == true)
+        #expect(pkgNamedUnsigned.isHardenedRuntime == nil)
         #expect(pkgNamedUnsigned.authorities == [
             "Developer ID Installer: Example Corp (TEAM123456)",
             "Developer ID Certification Authority",
@@ -515,16 +516,32 @@ struct MacNativeBatch1Tests {
 
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         let volumes = try DiskVolumeManager.parseUnmountedExternalVolumes(data)
+        let inventory = try DiskVolumeManager.parseAllInventoryUUIDs(data)
 
         #expect(volumes.count == 3)
 
         let apfs = try #require(volumes.first { $0.deviceIdentifier == "disk5s1" })
         #expect(apfs.canMount == true)
-        #expect(try DiskVolumeManager.mountArguments(for: apfs, current: volumes) == ["mount", apfsUUID])
+        #expect(try DiskVolumeManager.mountArguments(
+            for: apfs, currentExternalUnmounted: volumes, allInventoryUUIDs: inventory
+        ) == ["mount", apfsUUID])
 
         let usb = try #require(volumes.first { $0.deviceIdentifier == "disk4s2" })
         #expect(usb.canMount == true)
-        #expect(try DiskVolumeManager.mountArguments(for: usb, current: volumes) == ["mount", usbUUID])
+        #expect(try DiskVolumeManager.mountArguments(
+            for: usb, currentExternalUnmounted: volumes, allInventoryUUIDs: inventory
+        ) == ["mount", usbUUID])
+
+        let lowercaseSelected = UnmountedVolume(
+            deviceIdentifier: "disk4s2",
+            name: "BackupUSB",
+            sizeBytes: 64_000_000_000,
+            content: "Microsoft Basic Data",
+            uuid: usbUUID.lowercased()
+        )
+        #expect(try DiskVolumeManager.mountArguments(
+            for: lowercaseSelected, currentExternalUnmounted: volumes, allInventoryUUIDs: inventory
+        ) == ["mount", usbUUID])
 
         let noUUID = try #require(volumes.first { $0.deviceIdentifier == "disk4s3" })
         #expect(noUUID.canMount == false)
@@ -533,7 +550,9 @@ struct MacNativeBatch1Tests {
             deviceIdentifier: "disk4s3", name: "DifferentUSB", sizeBytes: 8_000_000_000, content: "DOS_FAT_32", uuid: nil
         )
         #expect(throws: DiskVolumeError.missingVolumeIdentity("NoUUIDStick")) {
-            _ = try DiskVolumeManager.mountArguments(for: noUUID, current: [swappedNoUUID])
+            _ = try DiskVolumeManager.mountArguments(
+                for: noUUID, currentExternalUnmounted: [swappedNoUUID], allInventoryUUIDs: [:]
+            )
         }
 
         let swappedDifferentUUID = UnmountedVolume(
@@ -544,28 +563,80 @@ struct MacNativeBatch1Tests {
             uuid: "99999999-8888-7777-6666-555555555555"
         )
         #expect(throws: DiskVolumeError.volumeChanged("BackupUSB")) {
-            _ = try DiskVolumeManager.mountArguments(for: usb, current: [swappedDifferentUUID])
+            _ = try DiskVolumeManager.mountArguments(
+                for: usb,
+                currentExternalUnmounted: [swappedDifferentUUID],
+                allInventoryUUIDs: ["99999999-8888-7777-6666-555555555555": ["disk4s2"]]
+            )
         }
 
-        let cloneA = UnmountedVolume(
-            deviceIdentifier: "disk4s2",
-            name: "BackupUSB",
-            sizeBytes: 64_000_000_000,
-            content: "Microsoft Basic Data",
-            uuid: usbUUID
+        let unfilteredWithInternalAndHiddenClones: [String: Any] = [
+            "AllDisksAndPartitions": [
+                [
+                    "DeviceIdentifier": "disk0",
+                    "Partitions": [
+                        [
+                            "DeviceIdentifier": "disk0s4",
+                            "Content": "Microsoft Basic Data",
+                            "VolumeName": "InternalClone",
+                            "DiskUUID": usbUUID.lowercased(),
+                        ],
+                    ],
+                ],
+                [
+                    "DeviceIdentifier": "disk3",
+                    "APFSVolumes": [
+                        [
+                            "DeviceIdentifier": "disk3s9",
+                            "VolumeName": "HiddenMountedClone",
+                            "VolumeUUID": apfsUUID.lowercased(),
+                            "MountPoint": "/System/Volumes/HiddenClone",
+                        ],
+                    ],
+                ],
+                [
+                    "DeviceIdentifier": "disk4",
+                    "Partitions": [
+                        [
+                            "DeviceIdentifier": "disk4s2",
+                            "Content": "Microsoft Basic Data",
+                            "VolumeName": "BackupUSB",
+                            "DiskUUID": usbUUID,
+                        ],
+                    ],
+                ],
+                [
+                    "DeviceIdentifier": "disk5",
+                    "APFSVolumes": [
+                        [
+                            "DeviceIdentifier": "disk5s1",
+                            "VolumeName": "ArchiveAPFS",
+                            "VolumeUUID": apfsUUID,
+                        ],
+                    ],
+                ],
+            ],
+        ]
+        let unfilteredData = try PropertyListSerialization.data(
+            fromPropertyList: unfilteredWithInternalAndHiddenClones, format: .xml, options: 0
         )
-        let cloneB = UnmountedVolume(
-            deviceIdentifier: "disk6s2",
-            name: "BackupUSB",
-            sizeBytes: 64_000_000_000,
-            content: "Microsoft Basic Data",
-            uuid: usbUUID
-        )
+        let unfilteredInventory = try DiskVolumeManager.parseAllInventoryUUIDs(unfilteredData)
+        #expect(unfilteredInventory[usbUUID] == ["disk0s4", "disk4s2"])
+        #expect(unfilteredInventory[apfsUUID] == ["disk3s9", "disk5s1"])
+
         #expect(throws: DiskVolumeError.ambiguousVolumeIdentity("BackupUSB")) {
-            _ = try DiskVolumeManager.mountArguments(for: cloneA, current: [cloneA, cloneB])
+            _ = try DiskVolumeManager.mountArguments(
+                for: usb,
+                currentExternalUnmounted: [usb],
+                allInventoryUUIDs: unfilteredInventory
+            )
         }
-        #expect(throws: DiskVolumeError.ambiguousVolumeIdentity("BackupUSB")) {
-            _ = try DiskVolumeManager.mountArguments(for: cloneA, current: [cloneA], mountedUUIDs: [usbUUID])
+        #expect(throws: DiskVolumeError.ambiguousVolumeIdentity("ArchiveAPFS")) {
+            _ = try DiskVolumeManager.mountArguments(
+                for: apfs,
+                currentExternalUnmounted: [apfs],
+                allInventoryUUIDs: unfilteredInventory
+            )
         }
     }
 }

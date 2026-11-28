@@ -62,7 +62,7 @@ public struct CodeSignatureInfo: Equatable, Sendable {
     public let teamIdentifier: String?
     public let authorities: [String]
     public let flags: [String]
-    public let isHardenedRuntime: Bool
+    public let isHardenedRuntime: Bool?
     public let timestamp: String?
     public let isVerified: Bool?
     public let verificationDetail: String?
@@ -74,7 +74,7 @@ public struct CodeSignatureInfo: Equatable, Sendable {
         teamIdentifier: String? = nil,
         authorities: [String] = [],
         flags: [String] = [],
-        isHardenedRuntime: Bool = false,
+        isHardenedRuntime: Bool? = nil,
         timestamp: String? = nil,
         isVerified: Bool? = nil,
         verificationDetail: String? = nil

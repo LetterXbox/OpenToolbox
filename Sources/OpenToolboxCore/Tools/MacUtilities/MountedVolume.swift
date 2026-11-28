@@ -128,7 +128,45 @@ public enum DiskVolumeManager {
     }
 
     public static func isValidUUID(_ value: String) -> Bool {
-        UUID(uuidString: value) != nil && !value.hasPrefix("-")
+        normalizedUUID(value) != nil
+    }
+
+    public static func normalizedUUID(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.hasPrefix("-"), let parsed = UUID(uuidString: trimmed) else { return nil }
+        return parsed.uuidString
+    }
+
+    static func parseAllInventoryUUIDs(_ plistData: Data) throws -> [String: Set<String>] {
+        let raw = try PropertyListSerialization.propertyList(from: plistData, format: nil)
+        guard let root = raw as? [String: Any],
+              let disks = root["AllDisksAndPartitions"] as? [[String: Any]]
+        else {
+            return [:]
+        }
+
+        var occurrences: [String: Set<String>] = [:]
+
+        func record(_ dict: [String: Any]) {
+            guard let device = dict["DeviceIdentifier"] as? String, !device.isEmpty else { return }
+            for key in ["VolumeUUID", "DiskUUID"] {
+                if let rawUUID = dict[key] as? String, let normalized = normalizedUUID(rawUUID) {
+                    occurrences[normalized, default: []].insert(device)
+                }
+            }
+        }
+
+        for disk in disks {
+            record(disk)
+            if let partitions = disk["Partitions"] as? [[String: Any]] {
+                for partition in partitions { record(partition) }
+            }
+            if let apfsVolumes = disk["APFSVolumes"] as? [[String: Any]] {
+                for volume in apfsVolumes { record(volume) }
+            }
+        }
+
+        return occurrences
     }
 
     public static func parseUnmountedExternalVolumes(_ plistData: Data) throws -> [UnmountedVolume] {
@@ -211,10 +249,10 @@ public enum DiskVolumeManager {
 
     private static func verifiedUUID(from dictionary: [String: Any]) -> String? {
         for key in ["VolumeUUID", "DiskUUID"] {
-            if let raw = (dictionary[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               isValidUUID(raw)
+            if let raw = dictionary[key] as? String,
+               let normalized = normalizedUUID(raw)
             {
-                return raw
+                return normalized
             }
         }
         return nil
@@ -222,20 +260,29 @@ public enum DiskVolumeManager {
 
     static func mountArguments(
         for volume: UnmountedVolume,
-        current: [UnmountedVolume],
-        mountedUUIDs: Set<String> = []
+        currentExternalUnmounted: [UnmountedVolume],
+        allInventoryUUIDs: [String: Set<String>]
     ) throws -> [String] {
         guard isValidPartitionIdentifier(volume.deviceIdentifier) else {
             throw DiskVolumeError.invalidDeviceIdentifier(volume.deviceIdentifier)
         }
-        guard let targetUUID = volume.uuid, isValidUUID(targetUUID) else {
+        guard let rawUUID = volume.uuid, let targetUUID = normalizedUUID(rawUUID) else {
             throw DiskVolumeError.missingVolumeIdentity(volume.name)
         }
-        let matchingUUID = current.filter { $0.uuid == targetUUID }
-        if matchingUUID.count > 1 || mountedUUIDs.contains(targetUUID) {
+        let allDevicesWithUUID = allInventoryUUIDs[targetUUID] ?? []
+        if allDevicesWithUUID.count > 1 {
             throw DiskVolumeError.ambiguousVolumeIdentity(volume.name)
         }
-        guard let match = matchingUUID.first,
+        guard let onlyDevice = allDevicesWithUUID.first, onlyDevice == volume.deviceIdentifier else {
+            throw DiskVolumeError.volumeChanged(volume.name)
+        }
+        let matchingExternal = currentExternalUnmounted.filter {
+            $0.uuid.flatMap(normalizedUUID) == targetUUID
+        }
+        if matchingExternal.count > 1 {
+            throw DiskVolumeError.ambiguousVolumeIdentity(volume.name)
+        }
+        guard let match = matchingExternal.first,
               match.deviceIdentifier == volume.deviceIdentifier,
               match.canMount
         else {
@@ -252,9 +299,14 @@ public enum DiskVolumeManager {
 
     @MainActor
     public static func mount(_ volume: UnmountedVolume) async throws {
-        let current = try await unmountedExternalVolumes()
-        let mountedUUIDs = Set(MountedVolume.mounted().compactMap(\.uuid))
-        let arguments = try mountArguments(for: volume, current: current, mountedUUIDs: mountedUUIDs)
+        let currentExternal = try await unmountedExternalVolumes()
+        let fullInventoryData = try await MacUtilityCommand.run(diskutil, arguments: ["list", "-plist"])
+        let allInventoryUUIDs = try parseAllInventoryUUIDs(fullInventoryData)
+        let arguments = try mountArguments(
+            for: volume,
+            currentExternalUnmounted: currentExternal,
+            allInventoryUUIDs: allInventoryUUIDs
+        )
         _ = try await MacUtilityCommand.run(diskutil, arguments: arguments)
     }
 

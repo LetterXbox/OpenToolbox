@@ -124,7 +124,8 @@ struct SleepWakeDiagnosticsView: View {
             }
         }
         .onAppear {
-            if case .idle = blockersState { refreshBlockers() }
+            if tab == .blockers, case .idle = blockersState { refreshBlockers() }
+            if tab == .history, case .idle = historyState { refreshHistory() }
         }
         .onChange(of: tab) {
             if tab == .history, case .idle = historyState { refreshHistory() }

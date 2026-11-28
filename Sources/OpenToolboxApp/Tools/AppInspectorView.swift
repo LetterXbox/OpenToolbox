@@ -265,8 +265,8 @@ struct AppInspectorView: View {
         if let team = signature.teamIdentifier {
             rows.append((L("Team ID"), team))
         }
-        if signature.kind == .signed || signature.kind == .adHoc {
-            rows.append((L("Hardened runtime"), signature.isHardenedRuntime ? L("Yes") : L("No")))
+        if let hardened = signature.isHardenedRuntime {
+            rows.append((L("Hardened runtime"), hardened ? L("Yes") : L("No")))
         }
         if let format = signature.format {
             rows.append((L("Format"), format))

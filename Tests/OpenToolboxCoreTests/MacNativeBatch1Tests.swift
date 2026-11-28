@@ -46,7 +46,7 @@ struct MacNativeBatch1Tests {
         #expect(report.kernelAssertions[0].owner == "AppleUSBXHCI")
     }
 
-    @Test func powerLogExtractsSleepWakeDarkWakeAndSkipsNoise() {
+    @Test func powerLogExtractsSleepWakeDarkWakeAndBoundsRingBuffer() {
         let sample = """
             2026-11-28 09:14:22 +0800 Assertions          \tPID 123(powerd) Created InternalPreventSleep
             2026-11-28 09:14:22 +0800 Sleep               \tEntering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:84%) 3600 secs
@@ -60,27 +60,29 @@ struct MacNativeBatch1Tests {
 
         #expect(events[0].kind == .wake)
         #expect(events[0].reason == "EC.LidOpen/Lid Open")
-        #expect(events[0].powerSource == "AC")
+        #expect(events[0].powerSource == .ac)
         #expect(events[0].chargePercent == 83)
         #expect(events[0].durationSeconds == nil)
 
         #expect(events[1].kind == .darkWake)
         #expect(events[1].reason == "SMC.OutboxNotEmpty")
-        #expect(events[1].powerSource == "Battery")
+        #expect(events[1].powerSource == .battery)
         #expect(events[1].chargePercent == 83)
         #expect(events[1].durationSeconds == 45)
 
         #expect(events[2].kind == .sleep)
         #expect(events[2].reason == "Idle Sleep")
-        #expect(events[2].powerSource == "Battery")
+        #expect(events[2].powerSource == .battery)
         #expect(events[2].chargePercent == 84)
         #expect(events[2].durationSeconds == 3600)
 
-        #expect(PowerDiagnostics.parseLog(sample, limit: 1).count == 1)
+        let capped = PowerDiagnostics.parseLog(sample, limit: 2)
+        #expect(capped.map(\.kind) == [.wake, .darkWake])
+        #expect(PowerDiagnostics.parseLog(sample, limit: 1).map(\.kind) == [.wake])
         #expect(PowerDiagnostics.parseLog(sample, limit: 0).isEmpty)
     }
 
-    @Test func lsofPortsParsesEscapedNamesIPv6AndDeduplicates() {
+    @Test func lsofPortsParsesEscapedNamesPreservesDualStackWildcardsAndRequiresIdentity() {
         let sample = """
             p100
             cnode
@@ -97,6 +99,16 @@ struct MacNativeBatch1Tests {
             n127.0.0.1:3000
             TST=LISTEN
             f22
+            tIPv4
+            PTCP
+            n*:8080
+            TST=LISTEN
+            f23
+            tIPv6
+            PTCP
+            n*:8080
+            TST=LISTEN
+            f24
             tIPv6
             PTCP
             n[::1]:5173
@@ -112,26 +124,37 @@ struct MacNativeBatch1Tests {
             TST=LISTEN
             """
 
-        let entries = PortsAndLocks.parsePorts(sample, defaultProtocol: "TCP", currentUID: 501, currentPID: 999)
-        #expect(entries.count == 3)
-
-        #expect(entries[0].pid == 100)
-        #expect(entries[0].command == "node")
-        #expect(entries[0].address == "127.0.0.1")
+        let id100 = ProcessIdentity(pid: 100, uid: 501, startTime: ProcessStartTime(seconds: 1_700_000_000, microseconds: 42))
+        let entries = PortsAndLocks.parsePorts(
+            sample,
+            defaultProtocol: "TCP",
+            currentUID: 501,
+            currentPID: 999,
+            identityLookup: { $0 == 100 ? id100 : nil }
+        )
+        #expect(entries.count == 5)
         #expect(entries[0].port == 3000)
         #expect(entries[0].canTerminate == true)
+        #expect(entries[0].processIdentity == id100)
 
-        #expect(entries[1].address == "::1")
-        #expect(entries[1].port == 5173)
+        let dualStack = entries.filter { $0.port == 8080 }
+        #expect(dualStack.count == 2)
+        #expect(Set(dualStack.map(\.ipVersion)) == ["IPv4", "IPv6"])
 
-        #expect(entries[2].pid == 200)
-        #expect(entries[2].command == "Control Center")
-        #expect(entries[2].address == "*")
-        #expect(entries[2].port == 7000)
-        #expect(entries[2].canTerminate == false)
+        #expect(entries[4].command == "Control Center")
+        #expect(entries[4].canTerminate == false)
+
+        let withoutIdentity = PortsAndLocks.parsePorts(
+            sample,
+            defaultProtocol: "TCP",
+            currentUID: 501,
+            currentPID: 999,
+            identityLookup: nil
+        )
+        #expect(withoutIdentity.allSatisfy { !$0.canTerminate })
     }
 
-    @Test func lsofFileLocksParsesEscapedPathsAndBlocksSelfTermination() {
+    @Test func lsofFileLocksParsesEscapedPathsAndBlocksSelfOrUnverifiedTermination() {
         let sample = """
             p555
             cPreview
@@ -140,6 +163,13 @@ struct MacNativeBatch1Tests {
             f4r
             tREG
             n/Volumes/My\\x20Drive/Report.pdf
+            p666
+            cTransient
+            u501
+            Lalice
+            f4r
+            tREG
+            n/Volumes/My\\x20Drive/Temp.txt
             p999
             cOpenToolbox
             u501
@@ -149,13 +179,93 @@ struct MacNativeBatch1Tests {
             n/Volumes/My\\x20Drive/Notes.txt
             """
 
-        let locks = PortsAndLocks.parseFileLocks(sample, currentUID: 501, currentPID: 999)
-        #expect(locks.count == 2)
-        #expect(locks[0].command == "OpenToolbox")
-        #expect(locks[0].canTerminate == false)
-        #expect(locks[1].command == "Preview")
-        #expect(locks[1].path == "/Volumes/My Drive/Report.pdf")
-        #expect(locks[1].canTerminate == true)
+        let id555 = ProcessIdentity(pid: 555, uid: 501, startTime: ProcessStartTime(seconds: 100, microseconds: 1))
+        let id666Before = ProcessIdentity(pid: 666, uid: 501, startTime: ProcessStartTime(seconds: 100, microseconds: 1))
+        let id666After = ProcessIdentity(pid: 666, uid: 501, startTime: ProcessStartTime(seconds: 200, microseconds: 9))
+        let lookup = PortsAndLocks.stableIdentityLookup(
+            before: [555: id555, 666: id666Before],
+            after: [555: id555, 666: id666After],
+            uid: 501
+        )
+
+        let locks = PortsAndLocks.parseFileLocks(sample, currentUID: 501, currentPID: 999, identityLookup: lookup)
+        #expect(locks.count == 3)
+        #expect(locks.first(where: { $0.pid == 999 })?.canTerminate == false)
+        #expect(locks.first(where: { $0.pid == 666 })?.canTerminate == false)
+
+        let preview = locks.first(where: { $0.pid == 555 })
+        #expect(preview?.path == "/Volumes/My Drive/Report.pdf")
+        #expect(preview?.canTerminate == true)
+    }
+
+    @Test func terminateProcessVerifiesLiveIdentityBeforeSignaling() throws {
+        let original = ProcessIdentity(pid: 555, uid: 501, startTime: ProcessStartTime(seconds: 100, microseconds: 10))
+        let reused = ProcessIdentity(pid: 555, uid: 501, startTime: ProcessStartTime(seconds: 200, microseconds: 20))
+        var signaledPIDs: [Int32] = []
+
+        #expect(throws: PortsAndLocksError.processChanged(555)) {
+            try PortsAndLocks.terminateProcess(
+                original,
+                currentUID: 501,
+                currentPID: 999,
+                liveLookup: { _ in reused },
+                signal: { pid, _ in signaledPIDs.append(pid); return 0 }
+            )
+        }
+        #expect(signaledPIDs.isEmpty)
+
+        #expect(throws: PortsAndLocksError.processNotFound(555)) {
+            try PortsAndLocks.terminateProcess(
+                original,
+                currentUID: 501,
+                currentPID: 999,
+                liveLookup: { _ in nil },
+                signal: { pid, _ in signaledPIDs.append(pid); return 0 }
+            )
+        }
+        #expect(signaledPIDs.isEmpty)
+
+        let selfIdentity = ProcessIdentity(pid: 999, uid: 501, startTime: ProcessStartTime(seconds: 1, microseconds: 0))
+        #expect(throws: PortsAndLocksError.protectedProcess(999)) {
+            try PortsAndLocks.terminateProcess(
+                selfIdentity,
+                currentUID: 501,
+                currentPID: 999,
+                liveLookup: { _ in selfIdentity },
+                signal: { pid, _ in signaledPIDs.append(pid); return 0 }
+            )
+        }
+        #expect(signaledPIDs.isEmpty)
+
+        try PortsAndLocks.terminateProcess(
+            original,
+            currentUID: 501,
+            currentPID: 999,
+            liveLookup: { _ in original },
+            signal: { pid, _ in signaledPIDs.append(pid); return 0 }
+        )
+        #expect(signaledPIDs == [555])
+    }
+
+    @Test func lsofClassificationSeparatesCleanNoMatchFromErrorsAndPartialResults() throws {
+        let cleanEmpty = try PortsAndLocks.classifyLsofOutput(status: 1, stdout: "", stderr: "")
+        #expect(cleanEmpty == PortsAndLocks.LsofOutcome(stdout: "", warning: nil))
+
+        #expect(throws: PortsAndLocksError.lsofFailed("lsof: WARNING: can't stat() /private/var/root")) {
+            _ = try PortsAndLocks.classifyLsofOutput(
+                status: 1,
+                stdout: "",
+                stderr: "lsof: WARNING: can't stat() /private/var/root\n"
+            )
+        }
+
+        let partial = try PortsAndLocks.classifyLsofOutput(
+            status: 1,
+            stdout: "p100\ncnode\n",
+            stderr: "lsof: WARNING: can't opendir /secret"
+        )
+        #expect(partial.stdout == "p100\ncnode\n")
+        #expect(partial.warning == "lsof: WARNING: can't opendir /secret")
     }
 
     @Test func lsofEndpointParsingAndUnescaping() {
@@ -233,7 +343,7 @@ struct MacNativeBatch1Tests {
             "/Applications/Example.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example Corp",
             exitStatus: 0
         )
-        #expect(accepted.accepted == true)
+        #expect(accepted.verdict == .accepted)
         #expect(accepted.source == "Notarized Developer ID")
         #expect(accepted.origin == "Developer ID Application: Example Corp")
 
@@ -241,12 +351,18 @@ struct MacNativeBatch1Tests {
             "/Applications/Local.app: rejected\nsource=no usable signature",
             exitStatus: 3
         )
-        #expect(rejected.accepted == false)
+        #expect(rejected.verdict == .rejected)
         #expect(rejected.source == "no usable signature")
 
-        let pkgSigned = AppInspector.parsePkgutilSignature(
+        let spctlError = AppInspector.parseSpctl(
+            "/Applications/Missing.app: No such file or directory",
+            exitStatus: 1
+        )
+        #expect(spctlError.verdict == .error)
+
+        let pkgNamedUnsigned = AppInspector.parsePkgutilSignature(
             """
-            Package "Installer.pkg":
+            Package "Unsigned Tools.pkg":
                Status: signed by a developer certificate issued by Apple for distribution
                Certificate Chain:
                 1. Developer ID Installer: Example Corp (TEAM123456)
@@ -255,9 +371,19 @@ struct MacNativeBatch1Tests {
             """,
             exitStatus: 0
         )
-        #expect(pkgSigned.kind == .signed)
-        #expect(pkgSigned.isVerified == true)
-        #expect(pkgSigned.authorities.count == 3)
+        #expect(pkgNamedUnsigned.kind == .signed)
+        #expect(pkgNamedUnsigned.isVerified == true)
+        #expect(pkgNamedUnsigned.authorities.count == 3)
+
+        let pkgActuallyUnsigned = AppInspector.parsePkgutilSignature(
+            """
+            Package "Normal.pkg":
+               Status: package is unsigned
+            """,
+            exitStatus: 1
+        )
+        #expect(pkgActuallyUnsigned.kind == .unsigned)
+        #expect(pkgActuallyUnsigned.isVerified == nil)
 
         let entitlementsPlist = Data("""
             <?xml version="1.0" encoding="UTF-8"?>
@@ -280,7 +406,10 @@ struct MacNativeBatch1Tests {
         #expect(parsedEnt.entries[2] == EntitlementEntry(key: "com.apple.security.network.client", value: "false"))
     }
 
-    @Test func diskVolumeManagerParsesUnmountedExternalPartitionsAndFiltersSystemOnes() throws {
+    @Test func diskVolumeManagerRequiresVerifiableUUIDAndMountsByUUID() throws {
+        let usbUUID = "11111111-2222-3333-4444-555555555555"
+        let apfsUUID = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+
         let plist: [String: Any] = [
             "AllDisksAndPartitions": [
                 [
@@ -296,15 +425,14 @@ struct MacNativeBatch1Tests {
                             "DeviceIdentifier": "disk4s2",
                             "Content": "Microsoft Basic Data",
                             "VolumeName": "BackupUSB",
-                            "VolumeUUID": "UUID-USB-1",
+                            "DiskUUID": usbUUID,
                             "Size": 64_000_000_000,
                         ],
                         [
                             "DeviceIdentifier": "disk4s3",
                             "Content": "Microsoft Basic Data",
-                            "VolumeName": "AlreadyMounted",
-                            "MountPoint": "/Volumes/AlreadyMounted",
-                            "Size": 32_000_000_000,
+                            "VolumeName": "NoUUIDStick",
+                            "Size": 16_000_000_000,
                         ],
                         [
                             "DeviceIdentifier": "disk4s4",
@@ -319,7 +447,7 @@ struct MacNativeBatch1Tests {
                         [
                             "DeviceIdentifier": "disk5s1",
                             "VolumeName": "ArchiveAPFS",
-                            "VolumeUUID": "UUID-APFS-1",
+                            "VolumeUUID": apfsUUID,
                             "Size": 128_000_000_000,
                             "OSInternal": false,
                             "Roles": ["Data"],
@@ -343,17 +471,35 @@ struct MacNativeBatch1Tests {
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         let volumes = try DiskVolumeManager.parseUnmountedExternalVolumes(data)
 
-        #expect(volumes.count == 2)
-        #expect(volumes[0].deviceIdentifier == "disk5s1")
-        #expect(volumes[0].name == "ArchiveAPFS")
-        #expect(volumes[0].content == "APFS")
-        #expect(volumes[1].deviceIdentifier == "disk4s2")
-        #expect(volumes[1].name == "BackupUSB")
+        #expect(volumes.count == 3)
 
-        #expect(DiskVolumeManager.isValidPartitionIdentifier("disk4s2") == true)
-        #expect(DiskVolumeManager.isValidPartitionIdentifier("disk5s1s1") == true)
-        #expect(DiskVolumeManager.isValidPartitionIdentifier("disk4") == false)
-        #expect(DiskVolumeManager.isValidPartitionIdentifier("-force") == false)
-        #expect(DiskVolumeManager.isValidPartitionIdentifier("disk4s2;rm") == false)
+        let apfs = try #require(volumes.first { $0.deviceIdentifier == "disk5s1" })
+        #expect(apfs.canMount == true)
+        #expect(try DiskVolumeManager.mountArguments(for: apfs, current: volumes) == ["mount", apfsUUID])
+
+        let usb = try #require(volumes.first { $0.deviceIdentifier == "disk4s2" })
+        #expect(usb.canMount == true)
+        #expect(try DiskVolumeManager.mountArguments(for: usb, current: volumes) == ["mount", usbUUID])
+
+        let noUUID = try #require(volumes.first { $0.deviceIdentifier == "disk4s3" })
+        #expect(noUUID.canMount == false)
+
+        let swappedNoUUID = UnmountedVolume(
+            deviceIdentifier: "disk4s3", name: "DifferentUSB", sizeBytes: 8_000_000_000, content: "DOS_FAT_32", uuid: nil
+        )
+        #expect(throws: DiskVolumeError.missingVolumeIdentity("NoUUIDStick")) {
+            _ = try DiskVolumeManager.mountArguments(for: noUUID, current: [swappedNoUUID])
+        }
+
+        let swappedDifferentUUID = UnmountedVolume(
+            deviceIdentifier: "disk4s2",
+            name: "BackupUSB",
+            sizeBytes: 64_000_000_000,
+            content: "Microsoft Basic Data",
+            uuid: "99999999-8888-7777-6666-555555555555"
+        )
+        #expect(throws: DiskVolumeError.volumeChanged("BackupUSB")) {
+            _ = try DiskVolumeManager.mountArguments(for: usb, current: [swappedDifferentUUID])
+        }
     }
 }

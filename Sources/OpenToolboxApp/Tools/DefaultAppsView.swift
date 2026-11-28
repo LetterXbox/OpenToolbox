@@ -41,13 +41,17 @@ struct DefaultAppsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: 260)
+                .disabled(isWorking)
 
                 TextField(
                     mode == .fileTypes ? L("Extension (e.g. md, json, mkv)") : L("Scheme (e.g. http, mailto, ssh)"),
                     text: $customInput
                 )
                 .textFieldStyle(.roundedBorder)
-                .onSubmit { inspectCurrentInput() }
+                .disabled(isWorking)
+                .onSubmit {
+                    if !isWorking { inspectCurrentInput() }
+                }
 
                 Button(L("Inspect")) { inspectCurrentInput() }
                     .disabled(customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
@@ -64,6 +68,7 @@ struct DefaultAppsView: View {
                         }
                         .buttonStyle(.bordered)
                         .tint(selected ? .accentColor : nil)
+                        .disabled(isWorking)
                     }
                 }
             }
@@ -158,6 +163,7 @@ struct DefaultAppsView: View {
             }
         }
         .onChange(of: mode) {
+            guard !isWorking else { return }
             message = nil
             error = nil
             if let first = presets.first {
@@ -168,6 +174,7 @@ struct DefaultAppsView: View {
     }
 
     private func selectPreset(_ preset: DefaultAppPreset) {
+        guard !isWorking else { return }
         switch preset.target {
         case .fileExtension(let ext): customInput = ext
         case .urlScheme(let scheme): customInput = scheme
@@ -176,6 +183,7 @@ struct DefaultAppsView: View {
     }
 
     private func inspectCurrentInput() {
+        guard !isWorking else { return }
         let target: DefaultAppTarget = switch mode {
         case .fileTypes: .fileExtension(customInput)
         case .urlSchemes: .urlScheme(customInput)
@@ -195,7 +203,7 @@ struct DefaultAppsView: View {
     }
 
     private func chooseOtherApp() {
-        guard let target = inspection?.target else { return }
+        guard !isWorking, let target = inspection?.target else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -214,7 +222,9 @@ struct DefaultAppsView: View {
             defer { isWorking = false }
             do {
                 try await DefaultApps.setDefault(applicationURL: appURL, for: target)
-                inspection = try DefaultApps.inspect(target)
+                if inspection?.target == target {
+                    inspection = try DefaultApps.inspect(target)
+                }
                 let appName = DefaultApps.candidate(for: appURL).name
                 message = L("Set \(appName) as the default for \(target.displayLabel).")
             } catch {

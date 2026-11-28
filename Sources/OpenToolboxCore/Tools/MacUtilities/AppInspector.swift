@@ -90,14 +90,20 @@ public struct CodeSignatureInfo: Equatable, Sendable {
     }
 }
 
+public enum GatekeeperVerdict: Equatable, Hashable, Sendable {
+    case accepted
+    case rejected
+    case error
+}
+
 public struct GatekeeperAssessment: Equatable, Sendable {
-    public let accepted: Bool
+    public let verdict: GatekeeperVerdict
     public let source: String?
     public let origin: String?
     public let detail: String
 
-    public init(accepted: Bool, source: String?, origin: String?, detail: String) {
-        self.accepted = accepted
+    public init(verdict: GatekeeperVerdict, source: String?, origin: String?, detail: String) {
+        self.verdict = verdict
         self.source = source
         self.origin = origin
         self.detail = detail
@@ -126,7 +132,6 @@ public struct AppInspectionReport: Equatable, Sendable {
     public let minimumMacOS: String?
     public let architecture: ArchitectureInfo?
     public let signature: CodeSignatureInfo?
-    public let gatekeeper: GatekeeperAssessment?
     public let entitlements: [EntitlementEntry]
     public let entitlementsXML: String?
 
@@ -140,7 +145,6 @@ public struct AppInspectionReport: Equatable, Sendable {
         minimumMacOS: String?,
         architecture: ArchitectureInfo?,
         signature: CodeSignatureInfo?,
-        gatekeeper: GatekeeperAssessment?,
         entitlements: [EntitlementEntry],
         entitlementsXML: String?
     ) {
@@ -153,7 +157,6 @@ public struct AppInspectionReport: Equatable, Sendable {
         self.minimumMacOS = minimumMacOS
         self.architecture = architecture
         self.signature = signature
-        self.gatekeeper = gatekeeper
         self.entitlements = entitlements
         self.entitlementsXML = entitlementsXML
     }
@@ -257,16 +260,6 @@ public enum AppInspector {
             signature = parsed
         }
 
-        let spctlArgs: [String] = switch kind {
-        case .application, .binary: ["-a", "-t", "exec", "-vv", standardized.path]
-        case .package: ["-a", "-t", "install", "-vv", standardized.path]
-        case .diskImage: ["-a", "-t", "open", "--context", "context:primary-signature", "-vv", standardized.path]
-        }
-        let spctlResult = try await MacUtilityCommand.execute(spctl, arguments: spctlArgs)
-        let spctlText = String(decoding: spctlResult.stderr, as: UTF8.self)
-            + (spctlResult.stdout.isEmpty ? "" : "\n" + String(decoding: spctlResult.stdout, as: UTF8.self))
-        let gatekeeper = parseSpctl(spctlText, exitStatus: spctlResult.status)
-
         var entitlements: [EntitlementEntry] = []
         var entitlementsXML: String?
         if kind == .application || kind == .binary, signature?.kind != .unsigned {
@@ -290,10 +283,29 @@ public enum AppInspector {
             minimumMacOS: minimumMacOS,
             architecture: architecture,
             signature: signature,
-            gatekeeper: gatekeeper,
             entitlements: entitlements,
             entitlementsXML: entitlementsXML
         )
+    }
+
+    @MainActor
+    public static func assessGatekeeper(
+        at url: URL,
+        kind: AppInspectionTargetKind
+    ) async throws -> GatekeeperAssessment {
+        let standardized = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: standardized.path) else {
+            throw AppInspectorError.itemNotFound(standardized.path)
+        }
+        let spctlArgs: [String] = switch kind {
+        case .application, .binary: ["-a", "-t", "exec", "-vv", standardized.path]
+        case .package: ["-a", "-t", "install", "-vv", standardized.path]
+        case .diskImage: ["-a", "-t", "open", "--context", "context:primary-signature", "-vv", standardized.path]
+        }
+        let spctlResult = try await MacUtilityCommand.execute(spctl, arguments: spctlArgs)
+        let spctlText = String(decoding: spctlResult.stderr, as: UTF8.self)
+            + (spctlResult.stdout.isEmpty ? "" : "\n" + String(decoding: spctlResult.stdout, as: UTF8.self))
+        return parseSpctl(spctlText, exitStatus: spctlResult.status)
     }
 
     public static func parseArchitectures(_ output: String) -> ArchitectureInfo? {
@@ -365,53 +377,79 @@ public enum AppInspector {
     }
 
     public static func parsePkgutilSignature(_ output: String, exitStatus: Int32?) -> CodeSignatureInfo {
-        let lower = output.lowercased()
-        if lower.contains("invalid") || lower.contains("not signed") || lower.contains("unsigned") {
+        var statusValue: String?
+        var authorities: [String] = []
+        var inCertChain = false
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+
+            if let value = valueAfter("Status:", in: trimmed) {
+                statusValue = value
+                inCertChain = false
+            } else if trimmed.hasPrefix("Certificate Chain:") {
+                inCertChain = true
+            } else if inCertChain {
+                if let dotRange = trimmed.range(of: ". "),
+                   trimmed[..<dotRange.lowerBound].allSatisfy(\.isNumber)
+                {
+                    let cert = String(trimmed[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if !cert.isEmpty { authorities.append(cert) }
+                } else if trimmed.hasSuffix(":") {
+                    inCertChain = false
+                }
+            }
+        }
+
+        guard let statusValue else {
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             return CodeSignatureInfo(
-                kind: lower.contains("invalid") ? .signed : .unsigned,
+                kind: .unsigned,
+                format: "XAR Installer Package",
                 isVerified: false,
                 verificationDetail: trimmed.isEmpty ? nil : trimmed
             )
         }
 
-        var authorities: [String] = []
-        var inCertChain = false
-        for rawLine in output.split(whereSeparator: \.isNewline) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("Certificate Chain:") {
-                inCertChain = true
-                continue
-            }
-            if inCertChain,
-               let dotRange = trimmed.range(of: ". "),
-               trimmed[..<dotRange.lowerBound].allSatisfy(\.isNumber)
-            {
-                let cert = String(trimmed[dotRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !cert.isEmpty { authorities.append(cert) }
-            }
+        let lowerStatus = statusValue.lowercased()
+        if lowerStatus.contains("unsigned") || lowerStatus.contains("no signature") || lowerStatus.contains("not signed") {
+            return CodeSignatureInfo(
+                kind: .unsigned,
+                format: "XAR Installer Package",
+                authorities: authorities,
+                isVerified: nil,
+                verificationDetail: statusValue
+            )
         }
 
+        let isNegativeStatus = lowerStatus.contains("invalid")
+            || lowerStatus.contains("expired")
+            || lowerStatus.contains("revoked")
+            || lowerStatus.contains("untrusted")
+
         return CodeSignatureInfo(
-            kind: authorities.isEmpty ? .unsigned : .signed,
+            kind: .signed,
             format: "XAR Installer Package",
             authorities: authorities,
-            isVerified: exitStatus == 0
+            isVerified: exitStatus == 0 && !isNegativeStatus,
+            verificationDetail: statusValue
         )
     }
 
     public static func parseSpctl(_ output: String, exitStatus: Int32?) -> GatekeeperAssessment {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        var accepted = exitStatus == 0
         var source: String?
         var origin: String?
+        var hasAcceptedLine = false
+        var hasRejectedLine = false
 
         for rawLine in trimmed.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasSuffix(": accepted") {
-                accepted = true
-            } else if line.contains(": rejected") {
-                accepted = false
+                hasAcceptedLine = true
+            } else if line.hasSuffix(": rejected") || line.contains(": rejected (") {
+                hasRejectedLine = true
             } else if let value = valueAfter("source=", in: line) {
                 source = value
             } else if let value = valueAfter("origin=", in: line) {
@@ -419,8 +457,18 @@ public enum AppInspector {
             }
         }
 
+        let verdict: GatekeeperVerdict
+        switch exitStatus {
+        case 0:
+            verdict = hasRejectedLine ? .error : (hasAcceptedLine || source != nil ? .accepted : .error)
+        case 3:
+            verdict = .rejected
+        default:
+            verdict = .error
+        }
+
         return GatekeeperAssessment(
-            accepted: accepted,
+            verdict: verdict,
             source: source,
             origin: origin,
             detail: trimmed

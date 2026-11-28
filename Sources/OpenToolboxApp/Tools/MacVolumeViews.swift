@@ -14,12 +14,14 @@ struct EjectDisksView: View {
 
     @State private var volumes: [MountedVolume] = []
     @State private var unmountedVolumes: [UnmountedVolume] = []
+    @State private var unmountedError: String?
     @State private var pendingVolumes: [MountedVolume] = []
     @State private var failures: [Failure] = []
     @State private var statusMessage: String?
     @State private var confirmEject = false
     @State private var isWorking = false
     @State private var refreshTask: Task<Void, Never>?
+    @State private var refreshRequestID = UUID()
 
     var body: some View {
         ToolPage(tool: tool) {
@@ -64,9 +66,12 @@ struct EjectDisksView: View {
             }
 
             Pane(L("Unmounted external volumes")) {
-                if unmountedVolumes.isEmpty {
+                if let unmountedError {
+                    ErrorMessage(text: unmountedError)
+                }
+                if unmountedVolumes.isEmpty && unmountedError == nil {
                     Text(L("No unmounted external volumes found.")).foregroundStyle(.secondary)
-                } else {
+                } else if !unmountedVolumes.isEmpty {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(unmountedVolumes) { volume in
@@ -88,8 +93,12 @@ struct EjectDisksView: View {
                                         Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                                             .foregroundStyle(.secondary)
                                     }
-                                    Button(L("Mount")) { mount(volume) }
-                                        .disabled(isWorking)
+                                    if volume.canMount {
+                                        Button(L("Mount")) { mount(volume) }
+                                            .disabled(isWorking)
+                                    } else {
+                                        Badge(text: L("No UUID"), tint: .secondary)
+                                    }
                                 }
                             }
                         }
@@ -116,7 +125,10 @@ struct EjectDisksView: View {
             }
         }
         .onAppear { refresh() }
-        .onDisappear { refreshTask?.cancel() }
+        .onDisappear {
+            refreshRequestID = UUID()
+            refreshTask?.cancel()
+        }
         .confirmationDialog(L("Eject the listed volumes?"), isPresented: $confirmEject, titleVisibility: .visible) {
             Button(L("Eject All"), role: .destructive) { eject(pendingVolumes) }
             Button(L("Cancel"), role: .cancel) {}
@@ -130,12 +142,19 @@ struct EjectDisksView: View {
         volumes = MountedVolume.ejectCandidates(from: MountedVolume.mounted())
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         refreshTask?.cancel()
+        let requestID = UUID()
+        refreshRequestID = requestID
+        unmountedError = nil
         refreshTask = Task {
             do {
-                unmountedVolumes = try await DiskVolumeManager.unmountedExternalVolumes()
+                let loaded = try await DiskVolumeManager.unmountedExternalVolumes()
+                guard refreshRequestID == requestID else { return }
+                unmountedVolumes = loaded
+                unmountedError = nil
             } catch is CancellationError {
             } catch {
-                unmountedVolumes = []
+                guard refreshRequestID == requestID else { return }
+                unmountedError = error.localizedDescription
             }
         }
     }

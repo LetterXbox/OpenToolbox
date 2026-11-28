@@ -7,11 +7,17 @@ struct AppInspectorView: View {
     let tool: ToolDescriptor
 
     @State private var report: AppInspectionReport?
+    @State private var gatekeeper: GatekeeperAssessment?
+    @State private var gatekeeperError: String?
     @State private var entitlementQuery = ""
     @State private var isLoading = false
+    @State private var isCheckingGatekeeper = false
     @State private var isTargeted = false
     @State private var error: String?
     @State private var inspectTask: Task<Void, Never>?
+    @State private var gatekeeperTask: Task<Void, Never>?
+    @State private var inspectRequestID = UUID()
+    @State private var gatekeeperRequestID = UUID()
 
     private var filteredEntitlements: [EntitlementEntry] {
         guard let report else { return [] }
@@ -33,11 +39,15 @@ struct AppInspectorView: View {
                         HStack(spacing: 6) {
                             Text(report.name).font(.headline)
                             Badge(text: report.targetKind.localizedTitle, tint: .secondary)
-                            if let gatekeeper = report.gatekeeper {
-                                Badge(
-                                    text: gatekeeper.accepted ? L("Gatekeeper Accepted") : L("Gatekeeper Rejected"),
-                                    tint: gatekeeper.accepted ? .green : .orange
-                                )
+                            if let gatekeeper {
+                                switch gatekeeper.verdict {
+                                case .accepted:
+                                    Badge(text: L("Gatekeeper Accepted"), tint: .green)
+                                case .rejected:
+                                    Badge(text: L("Gatekeeper Rejected"), tint: .orange)
+                                case .error:
+                                    Badge(text: L("Gatekeeper Unavailable"), tint: .red)
+                                }
                             }
                         }
                         Text(report.url.path)
@@ -85,8 +95,8 @@ struct AppInspectorView: View {
                         }
 
                         if let signature = report.signature {
-                            Pane(L("Code signature & Gatekeeper")) {
-                                MacUtilityMetrics(rows: signatureRows(signature, gatekeeper: report.gatekeeper))
+                            Pane(L("Code signature")) {
+                                MacUtilityMetrics(rows: signatureRows(signature))
                                 if !signature.authorities.isEmpty {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(L("Certificate chain"))
@@ -100,6 +110,37 @@ struct AppInspectorView: View {
                                     }
                                     .padding(.top, 4)
                                 }
+                            }
+                        }
+
+                        Pane(L("Gatekeeper"), accessory: {
+                            if isCheckingGatekeeper {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button(L("Check Gatekeeper")) {
+                                checkGatekeeper(for: report)
+                            }
+                            .disabled(isCheckingGatekeeper || isLoading)
+                        }) {
+                            if let gatekeeperError {
+                                ErrorMessage(text: gatekeeperError)
+                            } else if let gatekeeper {
+                                switch gatekeeper.verdict {
+                                case .accepted:
+                                    MacUtilityMetrics(rows: gatekeeperRows(gatekeeper))
+                                case .rejected:
+                                    MacUtilityMetrics(rows: gatekeeperRows(gatekeeper))
+                                case .error:
+                                    ErrorMessage(
+                                        text: gatekeeper.detail.isEmpty
+                                            ? L("Gatekeeper could not assess this item.")
+                                            : gatekeeper.detail
+                                    )
+                                }
+                            } else {
+                                Text(L("Runs macOS spctl on demand. macOS may contact Apple to check notarization."))
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
                             }
                         }
 
@@ -137,8 +178,15 @@ struct AppInspectorView: View {
                 }
             }
         }
-        .onDisappear { inspectTask?.cancel() }
-        .reportsActivity(isLoading)
+        .onDisappear {
+            inspectRequestID = UUID()
+            gatekeeperRequestID = UUID()
+            inspectTask?.cancel()
+            gatekeeperTask?.cancel()
+            isLoading = false
+            isCheckingGatekeeper = false
+        }
+        .reportsActivity(isLoading || isCheckingGatekeeper)
     }
 
     private func overviewRows(_ report: AppInspectionReport) -> [(String, String?)] {
@@ -161,15 +209,14 @@ struct AppInspectorView: View {
         return rows
     }
 
-    private func signatureRows(
-        _ signature: CodeSignatureInfo,
-        gatekeeper: GatekeeperAssessment?
-    ) -> [(String, String?)] {
+    private func signatureRows(_ signature: CodeSignatureInfo) -> [(String, String?)] {
         var rows: [(String, String?)] = [
             (L("Signature"), signature.kind.localizedTitle),
         ]
         if let verified = signature.isVerified {
             rows.append((L("Integrity"), verified ? L("Valid") : (signature.verificationDetail ?? L("Failed"))))
+        } else if let detail = signature.verificationDetail {
+            rows.append((L("Status"), detail))
         }
         if let identifier = signature.identifier {
             rows.append((L("Signed identifier"), identifier))
@@ -186,11 +233,18 @@ struct AppInspectorView: View {
         if let timestamp = signature.timestamp {
             rows.append((L("Timestamp"), timestamp))
         }
-        if let gatekeeper {
-            rows.append((L("Gatekeeper"), gatekeeper.accepted ? L("Accepted") : L("Rejected")))
-            if let source = gatekeeper.source {
-                rows.append((L("Assessment source"), source))
-            }
+        return rows
+    }
+
+    private func gatekeeperRows(_ assessment: GatekeeperAssessment) -> [(String, String?)] {
+        var rows: [(String, String?)] = [
+            (L("Assessment"), assessment.verdict == .accepted ? L("Accepted") : L("Rejected")),
+        ]
+        if let source = assessment.source {
+            rows.append((L("Source"), source))
+        }
+        if let origin = assessment.origin {
+            rows.append((L("Origin"), origin))
         }
         return rows
     }
@@ -209,19 +263,63 @@ struct AppInspectorView: View {
 
     private func inspect(_ url: URL) {
         inspectTask?.cancel()
+        gatekeeperTask?.cancel()
+        let requestID = UUID()
+        inspectRequestID = requestID
+        gatekeeperRequestID = UUID()
         isLoading = true
+        isCheckingGatekeeper = false
         error = nil
+        gatekeeper = nil
+        gatekeeperError = nil
         entitlementQuery = ""
         inspectTask = Task {
-            defer { isLoading = false }
+            defer {
+                if inspectRequestID == requestID {
+                    isLoading = false
+                }
+            }
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             do {
-                report = try await AppInspector.inspect(at: url)
+                let loaded = try await AppInspector.inspect(at: url)
+                guard inspectRequestID == requestID else { return }
+                report = loaded
             } catch is CancellationError {
             } catch {
+                guard inspectRequestID == requestID else { return }
                 report = nil
                 self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func checkGatekeeper(for targetReport: AppInspectionReport) {
+        gatekeeperTask?.cancel()
+        let requestID = UUID()
+        gatekeeperRequestID = requestID
+        isCheckingGatekeeper = true
+        gatekeeperError = nil
+        gatekeeper = nil
+        gatekeeperTask = Task {
+            defer {
+                if gatekeeperRequestID == requestID {
+                    isCheckingGatekeeper = false
+                }
+            }
+            let accessing = targetReport.url.startAccessingSecurityScopedResource()
+            defer { if accessing { targetReport.url.stopAccessingSecurityScopedResource() } }
+            do {
+                let result = try await AppInspector.assessGatekeeper(
+                    at: targetReport.url,
+                    kind: targetReport.targetKind
+                )
+                guard gatekeeperRequestID == requestID else { return }
+                gatekeeper = result
+            } catch is CancellationError {
+            } catch {
+                guard gatekeeperRequestID == requestID else { return }
+                gatekeeperError = error.localizedDescription
             }
         }
     }

@@ -89,13 +89,25 @@ public enum PowerEventKind: String, CaseIterable, Equatable, Hashable, Sendable 
     }
 }
 
+public enum PowerSource: String, Equatable, Hashable, Sendable {
+    case ac
+    case battery
+
+    public var localizedTitle: String {
+        switch self {
+        case .ac: coreLocalized("AC")
+        case .battery: coreLocalized("Battery")
+        }
+    }
+}
+
 public struct PowerLogEvent: Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let timestamp: String
     public let date: Date?
     public let kind: PowerEventKind
     public let reason: String?
-    public let powerSource: String?
+    public let powerSource: PowerSource?
     public let chargePercent: Int?
     public let durationSeconds: Int?
     public let summary: String
@@ -106,7 +118,7 @@ public struct PowerLogEvent: Equatable, Hashable, Identifiable, Sendable {
         date: Date?,
         kind: PowerEventKind,
         reason: String?,
-        powerSource: String?,
+        powerSource: PowerSource?,
         chargePercent: Int?,
         durationSeconds: Int?,
         summary: String
@@ -129,13 +141,106 @@ public enum PowerDiagnostics {
     @MainActor
     public static func readAssertions() async throws -> PowerAssertionsReport {
         let data = try await MacUtilityCommand.run(pmset, arguments: ["-g", "assertions"])
-        return parseAssertions(String(decoding: data, as: UTF8.self))
+        return await Task.detached(priority: .userInitiated) {
+            parseAssertions(String(decoding: data, as: UTF8.self))
+        }.value
     }
 
-    @MainActor
     public static func readLog(limit: Int = 100) async throws -> [PowerLogEvent] {
-        let data = try await MacUtilityCommand.run(pmset, arguments: ["-g", "log"])
-        return parseLog(String(decoding: data, as: UTF8.self), limit: limit)
+        guard limit > 0 else { return [] }
+        let process = Process()
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        let (statuses, statusContinuation) = AsyncStream<Int32>.makeStream()
+
+        process.executableURL = URL(fileURLWithPath: pmset)
+        process.arguments = ["-g", "log"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        process.terminationHandler = { child in
+            statusContinuation.yield(child.terminationStatus)
+            statusContinuation.finish()
+        }
+
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try process.run()
+
+            let outHandle = outputPipe.fileHandleForReading
+            let errHandle = errorPipe.fileHandleForReading
+
+            async let events = readLogStream(from: outHandle, limit: limit)
+            async let errData = readAllData(from: errHandle)
+
+            var iterator = statuses.makeAsyncIterator()
+            let status = await iterator.next()
+            let (parsedEvents, stderrData) = try await (events, errData)
+            try Task.checkCancellation()
+
+            guard status == 0 else {
+                let detail = String(decoding: stderrData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw NSError(
+                    domain: "OpenToolbox.PowerDiagnostics",
+                    code: Int(status ?? -1),
+                    userInfo: [
+                        NSLocalizedDescriptionKey: detail.isEmpty
+                            ? coreLocalized("pmset failed with exit status \(status ?? -1).")
+                            : detail,
+                    ]
+                )
+            }
+            return parsedEvents
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    private static func readLogStream(from handle: FileHandle, limit: Int) async throws -> [PowerLogEvent] {
+        let task = Task.detached(priority: .userInitiated) { () throws -> [PowerLogEvent] in
+            var collector = PowerLogCollector(limit: limit)
+            var pending = Data()
+            let chunkSize = 65_536
+
+            while true {
+                if Task.isCancelled { throw CancellationError() }
+                guard let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+                    break
+                }
+                pending.append(chunk)
+                var searchStart = pending.startIndex
+                while let newlineIndex = pending[searchStart...].firstIndex(of: 0x0A) {
+                    var lineEnd = newlineIndex
+                    if lineEnd > searchStart, pending[pending.index(before: lineEnd)] == 0x0D {
+                        lineEnd = pending.index(before: lineEnd)
+                    }
+                    let line = String(decoding: pending[searchStart..<lineEnd], as: UTF8.self)
+                    collector.consume(line: line)
+                    searchStart = pending.index(after: newlineIndex)
+                }
+                if searchStart > pending.startIndex {
+                    pending.removeSubrange(pending.startIndex..<searchStart)
+                }
+            }
+            if !pending.isEmpty {
+                let line = String(decoding: pending, as: UTF8.self)
+                collector.consume(line: line)
+            }
+            return collector.eventsNewestFirst()
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func readAllData(from handle: FileHandle) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(with: Result { try handle.readToEnd() ?? Data() })
+            }
+        }
     }
 
     public static func parseAssertions(_ output: String) -> PowerAssertionsReport {
@@ -286,72 +391,64 @@ public enum PowerDiagnostics {
 
     public static func parseLog(_ output: String, limit: Int = 100) -> [PowerLogEvent] {
         guard limit > 0 else { return [] }
+        var collector = PowerLogCollector(limit: limit)
+        output.enumerateLines { line, _ in
+            collector.consume(line: line)
+        }
+        return collector.eventsNewestFirst()
+    }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+    fileprivate static func parseLogLine(
+        _ line: String,
+        lineIndex: Int,
+        formatter: DateFormatter
+    ) -> PowerLogEvent? {
+        guard line.count > 26 else { return nil }
 
-        var events: [PowerLogEvent] = []
-        let lines = output.split(whereSeparator: \.isNewline)
+        let tsEnd = line.index(line.startIndex, offsetBy: 25)
+        let timestamp = String(line[..<tsEnd])
+        guard timestamp.first?.isNumber == true,
+              line[tsEnd].isWhitespace
+        else { return nil }
 
-        for (index, rawLine) in lines.enumerated().reversed() {
-            if events.count >= limit { break }
-            let line = String(rawLine)
-            guard line.count > 26 else { continue }
-
-            let tsEnd = line.index(line.startIndex, offsetBy: 25)
-            let timestamp = String(line[..<tsEnd])
-            guard timestamp.first?.isNumber == true,
-                  line[tsEnd].isWhitespace
-            else { continue }
-
-            let afterTimestamp = line[tsEnd...].drop(while: \.isWhitespace)
-            let kind: PowerEventKind
-            let detailStart: Substring
-            if afterTimestamp.hasPrefix("DarkWake"),
-               let next = afterTimestamp.dropFirst("DarkWake".count).first, next.isWhitespace
-            {
-                kind = .darkWake
-                detailStart = afterTimestamp.dropFirst("DarkWake".count)
-            } else if afterTimestamp.hasPrefix("Wake"),
-                      let next = afterTimestamp.dropFirst("Wake".count).first, next.isWhitespace
-            {
-                let rest = afterTimestamp.dropFirst("Wake".count).drop(while: \.isWhitespace)
-                if rest.hasPrefix("Requests") || rest.hasPrefix("Request") { continue }
-                kind = .wake
-                detailStart = rest
-            } else if afterTimestamp.hasPrefix("Sleep"),
-                      let next = afterTimestamp.dropFirst("Sleep".count).first, next.isWhitespace
-            {
-                kind = .sleep
-                detailStart = afterTimestamp.dropFirst("Sleep".count)
-            } else {
-                continue
-            }
-
-            let detail = detailStart.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !detail.isEmpty else { continue }
-
-            let reason = extractPowerReason(from: detail)
-            let powerSource = extractPowerSource(from: detail)
-            let charge = extractChargePercent(from: detail)
-            let duration = extractDurationSeconds(from: detail)
-            let date = formatter.date(from: timestamp)
-
-            events.append(PowerLogEvent(
-                id: "\(timestamp)-\(kind.rawValue)-\(index)",
-                timestamp: timestamp,
-                date: date,
-                kind: kind,
-                reason: reason,
-                powerSource: powerSource,
-                chargePercent: charge,
-                durationSeconds: duration,
-                summary: detail
-            ))
+        let afterTimestamp = line[tsEnd...].drop(while: \.isWhitespace)
+        let kind: PowerEventKind
+        let detailStart: Substring
+        if afterTimestamp.hasPrefix("DarkWake"),
+           let next = afterTimestamp.dropFirst("DarkWake".count).first, next.isWhitespace
+        {
+            kind = .darkWake
+            detailStart = afterTimestamp.dropFirst("DarkWake".count)
+        } else if afterTimestamp.hasPrefix("Wake"),
+                  let next = afterTimestamp.dropFirst("Wake".count).first, next.isWhitespace
+        {
+            let rest = afterTimestamp.dropFirst("Wake".count).drop(while: \.isWhitespace)
+            if rest.hasPrefix("Requests") || rest.hasPrefix("Request") { return nil }
+            kind = .wake
+            detailStart = rest
+        } else if afterTimestamp.hasPrefix("Sleep"),
+                  let next = afterTimestamp.dropFirst("Sleep".count).first, next.isWhitespace
+        {
+            kind = .sleep
+            detailStart = afterTimestamp.dropFirst("Sleep".count)
+        } else {
+            return nil
         }
 
-        return events
+        let detail = detailStart.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !detail.isEmpty else { return nil }
+
+        return PowerLogEvent(
+            id: "\(timestamp)-\(kind.rawValue)-\(lineIndex)",
+            timestamp: timestamp,
+            date: formatter.date(from: timestamp),
+            kind: kind,
+            reason: extractPowerReason(from: detail),
+            powerSource: extractPowerSource(from: detail),
+            chargePercent: extractChargePercent(from: detail),
+            durationSeconds: extractDurationSeconds(from: detail),
+            summary: detail
+        )
     }
 
     private static func extractPowerReason(from detail: String) -> String? {
@@ -377,12 +474,12 @@ public enum PowerDiagnostics {
         return cleaned.isEmpty ? nil : cleaned
     }
 
-    private static func extractPowerSource(from detail: String) -> String? {
+    private static func extractPowerSource(from detail: String) -> PowerSource? {
         if detail.range(of: "Using AC", options: .caseInsensitive) != nil {
-            return "AC"
+            return .ac
         }
         if detail.range(of: "Using BATT", options: .caseInsensitive) != nil {
-            return "Battery"
+            return .battery
         }
         return nil
     }
@@ -400,5 +497,50 @@ public enum PowerDiagnostics {
         let beforeSuffix = trimmed.dropLast(" secs".count)
         let digits = beforeSuffix.reversed().prefix { $0.isNumber }.reversed()
         return Int(String(digits))
+    }
+}
+
+private struct PowerLogCollector {
+    private let limit: Int
+    private let formatter: DateFormatter
+    private var ring: [PowerLogEvent] = []
+    private var nextWriteIndex = 0
+    private var lineIndex = 0
+
+    init(limit: Int) {
+        self.limit = limit
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        self.formatter = formatter
+        self.ring.reserveCapacity(limit)
+    }
+
+    mutating func consume(line: String) {
+        let currentIndex = lineIndex
+        lineIndex += 1
+        guard let event = PowerDiagnostics.parseLogLine(line, lineIndex: currentIndex, formatter: formatter) else {
+            return
+        }
+        if ring.count < limit {
+            ring.append(event)
+        } else {
+            ring[nextWriteIndex] = event
+            nextWriteIndex = (nextWriteIndex + 1) % limit
+        }
+    }
+
+    func eventsNewestFirst() -> [PowerLogEvent] {
+        guard !ring.isEmpty else { return [] }
+        if ring.count < limit {
+            return Array(ring.reversed())
+        }
+        var ordered: [PowerLogEvent] = []
+        ordered.reserveCapacity(limit)
+        for offset in 1...limit {
+            let idx = (nextWriteIndex - offset + limit) % limit
+            ordered.append(ring[idx])
+        }
+        return ordered
     }
 }

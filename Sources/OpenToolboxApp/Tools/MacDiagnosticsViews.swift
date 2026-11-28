@@ -44,6 +44,7 @@ struct SleepWakeDiagnosticsView: View {
     @State private var isLoading = false
     @State private var error: String?
     @State private var loadTask: Task<Void, Never>?
+    @State private var activeRequestID = UUID()
 
     private var displayedAssertions: [PowerAssertionEntry] {
         guard let report else { return [] }
@@ -93,7 +94,7 @@ struct SleepWakeDiagnosticsView: View {
                 ErrorMessage(text: error)
             }
 
-            if isLoading && report == nil && events.isEmpty {
+            if isLoading && ((tab == .blockers && report == nil) || (tab == .history && events.isEmpty)) {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if tab == .blockers {
@@ -106,10 +107,15 @@ struct SleepWakeDiagnosticsView: View {
             if report == nil && events.isEmpty { refresh() }
         }
         .onChange(of: tab) {
+            error = nil
             if tab == .history && events.isEmpty { refresh() }
             if tab == .blockers && report == nil { refresh() }
         }
-        .onDisappear { loadTask?.cancel() }
+        .onDisappear {
+            activeRequestID = UUID()
+            loadTask?.cancel()
+            isLoading = false
+        }
         .reportsActivity(isLoading)
     }
 
@@ -151,7 +157,7 @@ struct SleepWakeDiagnosticsView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(entry.processName).fontWeight(.medium)
-                                        Text("PID \(entry.pid)")
+                                        Text(L("PID \(entry.pid)"))
                                             .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
                                         Spacer()
@@ -229,7 +235,7 @@ struct SleepWakeDiagnosticsView: View {
                                     }
                                     Spacer()
                                     if let source = event.powerSource {
-                                        Text(source).font(.caption).foregroundStyle(.secondary)
+                                        Text(source.localizedTitle).font(.caption).foregroundStyle(.secondary)
                                     }
                                     if let charge = event.chargePercent {
                                         Text("\(charge)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -271,20 +277,31 @@ struct SleepWakeDiagnosticsView: View {
 
     private func refresh() {
         loadTask?.cancel()
+        let requestID = UUID()
+        activeRequestID = requestID
         isLoading = true
         error = nil
         let targetTab = tab
         loadTask = Task {
-            defer { isLoading = false }
+            defer {
+                if activeRequestID == requestID {
+                    isLoading = false
+                }
+            }
             do {
                 switch targetTab {
                 case .blockers:
-                    report = try await PowerDiagnostics.readAssertions()
+                    let loaded = try await PowerDiagnostics.readAssertions()
+                    guard activeRequestID == requestID else { return }
+                    report = loaded
                 case .history:
-                    events = try await PowerDiagnostics.readLog(limit: 100)
+                    let loaded = try await PowerDiagnostics.readLog(limit: 100)
+                    guard activeRequestID == requestID else { return }
+                    events = loaded
                 }
             } catch is CancellationError {
             } catch {
+                guard activeRequestID == requestID else { return }
                 self.error = error.localizedDescription
             }
         }
@@ -307,35 +324,59 @@ struct PortsAndLocksView: View {
         }
     }
 
+    private enum LocksState {
+        case idle
+        case loading(URL)
+        case loaded(url: URL, report: FileLocksReport)
+        case cancelled(URL)
+        case failed(url: URL, message: String)
+
+        var targetURL: URL? {
+            switch self {
+            case .idle: nil
+            case .loading(let url), .loaded(let url, _), .cancelled(let url), .failed(let url, _): url
+            }
+        }
+    }
+
     private struct PendingTermination: Identifiable {
-        let pid: Int32
+        let identity: ProcessIdentity
         let command: String
-        let startTime: ProcessStartTime?
-        var id: Int32 { pid }
+        var id: Int32 { identity.pid }
     }
 
     @State private var tab: Tab = .ports
     @State private var protocolFilter: PortProtocolFilter = .tcp
     @State private var query = ""
-    @State private var ports: [NetworkPortEntry] = []
-    @State private var locks: [FileLockEntry] = []
+    @State private var portsReport: ListeningPortsReport?
+    @State private var portsError: String?
+    @State private var locksState: LocksState = .idle
     @State private var mountedVolumes: [MountedVolume] = []
-    @State private var inspectedURL: URL?
-    @State private var isLoading = false
+    @State private var isLoadingPorts = false
+    @State private var isLoadingLocks = false
     @State private var isTargeted = false
-    @State private var error: String?
+    @State private var actionError: String?
     @State private var message: String?
     @State private var pendingTermination: PendingTermination?
-    @State private var loadTask: Task<Void, Never>?
+    @State private var portsTask: Task<Void, Never>?
+    @State private var locksTask: Task<Void, Never>?
+    @State private var portsRequestID = UUID()
+    @State private var locksRequestID = UUID()
+
+    private var isLoading: Bool {
+        tab == .ports ? isLoadingPorts : isLoadingLocks
+    }
 
     private var filteredPorts: [NetworkPortEntry] {
+        let entries = portsReport?.entries ?? []
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return ports }
-        return ports.filter { entry in
+        guard !needle.isEmpty else { return entries }
+        return entries.filter { entry in
             String(entry.port).contains(needle)
                 || String(entry.pid).contains(needle)
                 || entry.command.lowercased().contains(needle)
                 || entry.address.lowercased().contains(needle)
+                || entry.ipVersion.lowercased().contains(needle)
                 || entry.user.lowercased().contains(needle)
         }
     }
@@ -355,7 +396,7 @@ struct PortsAndLocksView: View {
                 Spacer()
 
                 if isLoading {
-                    Button(L("Cancel")) { loadTask?.cancel() }
+                    Button(L("Cancel")) { cancelCurrentScan() }
                     ProgressView().controlSize(.small)
                 }
             }
@@ -363,8 +404,8 @@ struct PortsAndLocksView: View {
             if let message {
                 Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
             }
-            if let error {
-                ErrorMessage(text: error)
+            if let actionError {
+                ErrorMessage(text: actionError)
             }
 
             if tab == .ports {
@@ -376,20 +417,28 @@ struct PortsAndLocksView: View {
         .onAppear {
             mountedVolumes = MountedVolume.ejectCandidates(from: MountedVolume.mounted())
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            if ports.isEmpty { loadPorts() }
+            if portsReport == nil { loadPorts() }
         }
         .onChange(of: protocolFilter) { loadPorts() }
         .onChange(of: tab) {
             message = nil
-            error = nil
+            actionError = nil
+            pendingTermination = nil
             if tab == .locks {
                 mountedVolumes = MountedVolume.ejectCandidates(from: MountedVolume.mounted())
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             }
         }
-        .onDisappear { loadTask?.cancel() }
+        .onDisappear {
+            portsRequestID = UUID()
+            locksRequestID = UUID()
+            portsTask?.cancel()
+            locksTask?.cancel()
+            isLoadingPorts = false
+            isLoadingLocks = false
+        }
         .confirmationDialog(
-            L("Quit \(pendingTermination?.command ?? "") (PID \(pendingTermination?.pid ?? 0))?"),
+            L("Quit \(pendingTermination?.command ?? "") (PID \(pendingTermination?.identity.pid ?? 0))?"),
             isPresented: Binding(
                 get: { pendingTermination != nil },
                 set: { if !$0 { pendingTermination = nil } }
@@ -402,7 +451,7 @@ struct PortsAndLocksView: View {
         } message: { _ in
             Text(L("Unsaved work in this process may be lost."))
         }
-        .reportsActivity(isLoading)
+        .reportsActivity(isLoadingPorts || isLoadingLocks)
     }
 
     @ViewBuilder
@@ -420,15 +469,30 @@ struct PortsAndLocksView: View {
                 .textFieldStyle(.roundedBorder)
 
             Button(L("Refresh"), systemImage: "arrow.clockwise") { loadPorts() }
-                .disabled(isLoading)
+                .disabled(isLoadingPorts)
+        }
+
+        if let portsError {
+            ErrorMessage(text: portsError)
+        }
+
+        if let warning = portsReport?.warning {
+            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.callout)
+                .textSelection(.enabled)
         }
 
         Pane(L("Ports"), accessory: {
             Badge(text: L("\(filteredPorts.count)"), tint: .secondary)
         }) {
             if filteredPorts.isEmpty {
-                Text(ports.isEmpty ? L("No matching ports found.") : L("No ports match your filter."))
-                    .foregroundStyle(.secondary)
+                Text(
+                    (portsReport?.entries.isEmpty ?? true)
+                        ? L("No listening ports visible to your user account.")
+                        : L("No ports match your filter.")
+                )
+                .foregroundStyle(.secondary)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -438,10 +502,13 @@ struct PortsAndLocksView: View {
                                     .font(.headline.monospacedDigit())
                                     .frame(minWidth: 68, alignment: .leading)
                                 Badge(text: entry.networkProtocol, tint: entry.networkProtocol == "TCP" ? .blue : .purple)
+                                if !entry.ipVersion.isEmpty {
+                                    Badge(text: entry.ipVersion, tint: .secondary)
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(entry.command).fontWeight(.medium)
-                                        Text("PID \(entry.pid)")
+                                        Text(L("PID \(entry.pid)"))
                                             .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
                                     }
@@ -452,15 +519,14 @@ struct PortsAndLocksView: View {
                                 }
                                 Spacer()
                                 InlineCopyButton(text: "\(entry.address):\(entry.port)")
-                                if entry.canTerminate {
+                                if let identity = entry.processIdentity {
                                     Button(L("Quit")) {
                                         pendingTermination = PendingTermination(
-                                            pid: entry.pid,
-                                            command: entry.command,
-                                            startTime: entry.startTime
+                                            identity: identity,
+                                            command: entry.command
                                         )
                                     }
-                                    .disabled(isLoading)
+                                    .disabled(isLoadingPorts)
                                 }
                             }
                             .padding(10)
@@ -474,14 +540,15 @@ struct PortsAndLocksView: View {
 
     @ViewBuilder
     private var locksContent: some View {
+        let targetURL = locksState.targetURL
         HStack(spacing: 12) {
-            if let inspectedURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: inspectedURL.path))
+            if let targetURL {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
                     .resizable()
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(inspectedURL.lastPathComponent).fontWeight(.medium)
-                    Text(inspectedURL.path)
+                    Text(targetURL.lastPathComponent).fontWeight(.medium)
+                    Text(targetURL.path)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -493,10 +560,10 @@ struct PortsAndLocksView: View {
             }
             Spacer()
             Button(L("Choose…"), action: chooseLockTarget)
-                .disabled(isLoading)
-            if let inspectedURL {
-                Button(L("Refresh"), systemImage: "arrow.clockwise") { loadLocks(at: inspectedURL) }
-                    .disabled(isLoading)
+                .disabled(isLoadingLocks)
+            if let targetURL {
+                Button(L("Refresh"), systemImage: "arrow.clockwise") { loadLocks(at: targetURL) }
+                    .disabled(isLoadingLocks)
             }
         }
         .padding(12)
@@ -519,28 +586,55 @@ struct PortsAndLocksView: View {
                         } label: {
                             Label(volume.name, systemImage: "externaldrive")
                         }
-                        .disabled(isLoading)
+                        .disabled(isLoadingLocks)
                     }
                 }
             }
         }
 
-        if inspectedURL != nil {
+        switch locksState {
+        case .idle:
+            EmptyView()
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .cancelled:
+            Text(L("Scan cancelled.")).foregroundStyle(.secondary)
+        case .failed(_, let failure):
+            ErrorMessage(text: failure)
+        case .loaded(_, let report):
+            if let warning = report.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
+                    .textSelection(.enabled)
+            }
             Pane(L("Open file handles"), accessory: {
-                Badge(text: L("\(locks.count)"), tint: locks.isEmpty ? .green : .orange)
+                Badge(
+                    text: L("\(report.entries.count)"),
+                    tint: report.warning != nil ? .orange : (report.entries.isEmpty ? .green : .orange)
+                )
             }) {
-                if locks.isEmpty && !isLoading {
-                    Label(L("No processes are currently holding this open."), systemImage: "checkmark.circle")
+                if report.entries.isEmpty {
+                    if report.warning != nil {
+                        Text(L("No matching handles were reported, but the scan was incomplete."))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label(
+                            L("No processes visible to your user account are holding this open."),
+                            systemImage: "checkmark.circle"
+                        )
                         .foregroundStyle(.green)
+                    }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(locks) { entry in
+                            ForEach(report.entries) { entry in
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
                                             Text(entry.command).fontWeight(.medium)
-                                            Text("PID \(entry.pid)")
+                                            Text(L("PID \(entry.pid)"))
                                                 .font(.caption.monospaced())
                                                 .foregroundStyle(.secondary)
                                             Badge(text: entry.fd, tint: .secondary)
@@ -551,15 +645,14 @@ struct PortsAndLocksView: View {
                                             .textSelection(.enabled)
                                     }
                                     Spacer()
-                                    if entry.canTerminate {
+                                    if let identity = entry.processIdentity {
                                         Button(L("Quit")) {
                                             pendingTermination = PendingTermination(
-                                                pid: entry.pid,
-                                                command: entry.command,
-                                                startTime: entry.startTime
+                                                identity: identity,
+                                                command: entry.command
                                             )
                                         }
-                                        .disabled(isLoading)
+                                        .disabled(isLoadingLocks)
                                     }
                                 }
                                 .padding(10)
@@ -572,19 +665,45 @@ struct PortsAndLocksView: View {
         }
     }
 
+    private func cancelCurrentScan() {
+        if tab == .ports {
+            portsRequestID = UUID()
+            portsTask?.cancel()
+            isLoadingPorts = false
+        } else {
+            locksRequestID = UUID()
+            locksTask?.cancel()
+            isLoadingLocks = false
+            if case .loading(let url) = locksState {
+                locksState = .cancelled(url)
+            }
+        }
+    }
+
     private func loadPorts() {
-        loadTask?.cancel()
-        isLoading = true
-        error = nil
+        portsTask?.cancel()
+        let requestID = UUID()
+        portsRequestID = requestID
+        isLoadingPorts = true
+        portsError = nil
+        actionError = nil
         message = nil
+        pendingTermination = nil
         let filter = protocolFilter
-        loadTask = Task {
-            defer { isLoading = false }
+        portsTask = Task {
+            defer {
+                if portsRequestID == requestID {
+                    isLoadingPorts = false
+                }
+            }
             do {
-                ports = try await PortsAndLocks.listListeningPorts(filter: filter)
+                let loaded = try await PortsAndLocks.listListeningPorts(filter: filter)
+                guard portsRequestID == requestID else { return }
+                portsReport = loaded
             } catch is CancellationError {
             } catch {
-                self.error = error.localizedDescription
+                guard portsRequestID == requestID else { return }
+                portsError = error.localizedDescription
             }
         }
     }
@@ -601,43 +720,64 @@ struct PortsAndLocksView: View {
     }
 
     private func loadLocks(at url: URL) {
-        loadTask?.cancel()
-        inspectedURL = url
-        isLoading = true
-        error = nil
+        locksTask?.cancel()
+        let requestID = UUID()
+        locksRequestID = requestID
+        locksState = .loading(url)
+        isLoadingLocks = true
+        actionError = nil
         message = nil
-        loadTask = Task {
-            defer { isLoading = false }
+        pendingTermination = nil
+        locksTask = Task {
+            defer {
+                if locksRequestID == requestID {
+                    isLoadingLocks = false
+                }
+            }
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             do {
-                locks = try await PortsAndLocks.listLocks(at: url)
+                let report = try await PortsAndLocks.listLocks(at: url)
+                guard locksRequestID == requestID else { return }
+                locksState = .loaded(url: url, report: report)
             } catch is CancellationError {
+                if locksRequestID == requestID {
+                    locksState = .cancelled(url)
+                }
             } catch {
-                locks = []
-                self.error = error.localizedDescription
+                guard locksRequestID == requestID else { return }
+                locksState = .failed(url: url, message: error.localizedDescription)
             }
         }
     }
 
     private func terminate(_ target: PendingTermination) {
-        error = nil
+        actionError = nil
         message = nil
         do {
-            try PortsAndLocks.terminateProcess(pid: target.pid, expectedStart: target.startTime)
-            message = L("Sent quit signal to \(target.command) (PID \(target.pid)).")
-            loadTask?.cancel()
-            loadTask = Task {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                if tab == .ports {
+            try PortsAndLocks.terminateProcess(target.identity)
+            message = L("Sent quit signal to \(target.command) (PID \(target.identity.pid)).")
+            if tab == .ports {
+                portsTask?.cancel()
+                let requestID = UUID()
+                portsRequestID = requestID
+                portsTask = Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard portsRequestID == requestID, !Task.isCancelled else { return }
                     loadPorts()
-                } else if let inspectedURL {
-                    loadLocks(at: inspectedURL)
+                }
+            } else if let targetURL = locksState.targetURL {
+                locksTask?.cancel()
+                let requestID = UUID()
+                locksRequestID = requestID
+                locksTask = Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard locksRequestID == requestID, !Task.isCancelled else { return }
+                    loadLocks(at: targetURL)
                 }
             }
         } catch {
-            self.error = error.localizedDescription
+            actionError = error.localizedDescription
         }
     }
 }

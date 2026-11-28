@@ -11,6 +11,18 @@ public struct ProcessStartTime: Equatable, Hashable, Sendable {
     }
 }
 
+public struct ProcessIdentity: Equatable, Hashable, Sendable {
+    public let pid: Int32
+    public let uid: UInt32
+    public let startTime: ProcessStartTime
+
+    public init(pid: Int32, uid: UInt32, startTime: ProcessStartTime) {
+        self.pid = pid
+        self.uid = uid
+        self.startTime = startTime
+    }
+}
+
 public struct NetworkPortEntry: Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let pid: Int32
@@ -22,8 +34,9 @@ public struct NetworkPortEntry: Equatable, Hashable, Identifiable, Sendable {
     public let address: String
     public let port: Int
     public let endpoint: String
-    public let canTerminate: Bool
-    public let startTime: ProcessStartTime?
+    public let processIdentity: ProcessIdentity?
+
+    public var canTerminate: Bool { processIdentity != nil }
 
     public init(
         id: String,
@@ -36,8 +49,7 @@ public struct NetworkPortEntry: Equatable, Hashable, Identifiable, Sendable {
         address: String,
         port: Int,
         endpoint: String,
-        canTerminate: Bool,
-        startTime: ProcessStartTime? = nil
+        processIdentity: ProcessIdentity? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -49,8 +61,7 @@ public struct NetworkPortEntry: Equatable, Hashable, Identifiable, Sendable {
         self.address = address
         self.port = port
         self.endpoint = endpoint
-        self.canTerminate = canTerminate
-        self.startTime = startTime
+        self.processIdentity = processIdentity
     }
 }
 
@@ -63,8 +74,9 @@ public struct FileLockEntry: Equatable, Hashable, Identifiable, Sendable {
     public let fd: String
     public let fileType: String
     public let path: String
-    public let canTerminate: Bool
-    public let startTime: ProcessStartTime?
+    public let processIdentity: ProcessIdentity?
+
+    public var canTerminate: Bool { processIdentity != nil }
 
     public init(
         id: String,
@@ -75,8 +87,7 @@ public struct FileLockEntry: Equatable, Hashable, Identifiable, Sendable {
         fd: String,
         fileType: String,
         path: String,
-        canTerminate: Bool,
-        startTime: ProcessStartTime? = nil
+        processIdentity: ProcessIdentity? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -86,8 +97,27 @@ public struct FileLockEntry: Equatable, Hashable, Identifiable, Sendable {
         self.fd = fd
         self.fileType = fileType
         self.path = path
-        self.canTerminate = canTerminate
-        self.startTime = startTime
+        self.processIdentity = processIdentity
+    }
+}
+
+public struct ListeningPortsReport: Equatable, Sendable {
+    public let entries: [NetworkPortEntry]
+    public let warning: String?
+
+    public init(entries: [NetworkPortEntry], warning: String? = nil) {
+        self.entries = entries
+        self.warning = warning
+    }
+}
+
+public struct FileLocksReport: Equatable, Sendable {
+    public let entries: [FileLockEntry]
+    public let warning: String?
+
+    public init(entries: [FileLockEntry], warning: String? = nil) {
+        self.entries = entries
+        self.warning = warning
     }
 }
 
@@ -98,6 +128,7 @@ public enum PortsAndLocksError: Error, Equatable, LocalizedError {
     case processNotFound(Int32)
     case terminateFailed(Int32, Int32)
     case invalidPath(String)
+    case lsofFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -113,6 +144,8 @@ public enum PortsAndLocksError: Error, Equatable, LocalizedError {
             coreLocalized("Could not quit process \(pid) (error \(code)).")
         case .invalidPath(let path):
             coreLocalized("“\(path)” does not exist.")
+        case .lsofFailed(let detail):
+            detail
         }
     }
 }
@@ -137,46 +170,59 @@ public enum PortsAndLocks {
     private static let lsof = "/usr/sbin/lsof"
 
     @MainActor
-    public static func listListeningPorts(filter: PortProtocolFilter = .tcp) async throws -> [NetworkPortEntry] {
+    public static func listListeningPorts(filter: PortProtocolFilter = .tcp) async throws -> ListeningPortsReport {
         let uid = getuid()
         let selfPID = getpid()
 
         var entries: [NetworkPortEntry] = []
+        var warnings: [String] = []
 
         if filter == .tcp || filter == .all {
-            let output = try await runLsof(arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcuLftPnT"])
+            let (output, before, after) = try await runBracketedLsof(
+                arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcuLftPnT"],
+                uid: uid
+            )
+            if let warning = output.warning { warnings.append(warning) }
             entries.append(contentsOf: parsePorts(
-                output,
+                output.stdout,
                 defaultProtocol: "TCP",
                 currentUID: uid,
                 currentPID: selfPID,
-                startTimeLookup: Self.processStartTime(for:)
+                identityLookup: stableIdentityLookup(before: before, after: after, uid: uid)
             ))
         }
 
         if filter == .udp || filter == .all {
-            let output = try await runLsof(arguments: ["-nP", "-iUDP", "-F", "pcuLftPn"])
+            let (output, before, after) = try await runBracketedLsof(
+                arguments: ["-nP", "-iUDP", "-F", "pcuLftPn"],
+                uid: uid
+            )
+            if let warning = output.warning { warnings.append(warning) }
             entries.append(contentsOf: parsePorts(
-                output,
+                output.stdout,
                 defaultProtocol: "UDP",
                 currentUID: uid,
                 currentPID: selfPID,
-                startTimeLookup: Self.processStartTime(for:)
+                identityLookup: stableIdentityLookup(before: before, after: after, uid: uid)
             ))
         }
 
         var seen: Set<String> = []
-        return entries
+        let sorted = entries
             .filter { seen.insert($0.id).inserted }
             .sorted {
                 if $0.port != $1.port { return $0.port < $1.port }
                 if $0.networkProtocol != $1.networkProtocol { return $0.networkProtocol < $1.networkProtocol }
+                if $0.ipVersion != $1.ipVersion { return $0.ipVersion < $1.ipVersion }
                 return $0.pid < $1.pid
             }
+
+        let combinedWarning = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
+        return ListeningPortsReport(entries: sorted, warning: combinedWarning)
     }
 
     @MainActor
-    public static func listLocks(at url: URL) async throws -> [FileLockEntry] {
+    public static func listLocks(at url: URL) async throws -> FileLocksReport {
         let path = url.standardizedFileURL.path
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
@@ -194,61 +240,98 @@ public enum PortsAndLocks {
             arguments = ["-nP", "-F", "pcuLftn", "--", path]
         }
 
-        let output = try await runLsof(arguments: arguments)
-        return parseFileLocks(
-            output,
-            currentUID: getuid(),
+        let uid = getuid()
+        let (output, before, after) = try await runBracketedLsof(arguments: arguments, uid: uid)
+        let entries = parseFileLocks(
+            output.stdout,
+            currentUID: uid,
             currentPID: getpid(),
-            startTimeLookup: Self.processStartTime(for:)
+            identityLookup: stableIdentityLookup(before: before, after: after, uid: uid)
         )
+        return FileLocksReport(entries: entries, warning: output.warning)
+    }
+
+    struct LsofOutcome: Equatable, Sendable {
+        let stdout: String
+        let warning: String?
+    }
+
+    static func classifyLsofOutput(status: Int32?, stdout: String, stderr: String) throws -> LsofOutcome {
+        let trimmedErr = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == 0 {
+            return LsofOutcome(stdout: stdout, warning: trimmedErr.isEmpty ? nil : trimmedErr)
+        }
+        // lsof exits with status 1 and no diagnostics when zero matching items exist.
+        if status == 1 && stdout.isEmpty && trimmedErr.isEmpty {
+            return LsofOutcome(stdout: "", warning: nil)
+        }
+        if !stdout.isEmpty {
+            let warning = trimmedErr.isEmpty
+                ? coreLocalized("lsof exited with status \(status ?? -1); results may be incomplete.")
+                : trimmedErr
+            return LsofOutcome(stdout: stdout, warning: warning)
+        }
+        let detail = trimmedErr.isEmpty
+            ? coreLocalized("lsof failed with exit status \(status ?? -1).")
+            : trimmedErr
+        throw PortsAndLocksError.lsofFailed(detail)
     }
 
     @MainActor
-    private static func runLsof(arguments: [String]) async throws -> String {
+    private static func runBracketedLsof(
+        arguments: [String],
+        uid: UInt32
+    ) async throws -> (outcome: LsofOutcome, before: [Int32: ProcessIdentity], after: [Int32: ProcessIdentity]) {
+        let before = snapshotUserProcesses(uid: uid)
         let result = try await MacUtilityCommand.execute(lsof, arguments: arguments)
+        let after = snapshotUserProcesses(uid: uid)
         let stdout = String(decoding: result.stdout, as: UTF8.self)
-        if result.status == 0 {
-            return stdout
-        }
-        // lsof exits with status 1 when zero matching sockets or open files are found.
-        if result.status == 1, stdout.isEmpty {
-            return ""
-        }
-        if !stdout.isEmpty {
-            return stdout
-        }
-        let stderr = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw NSError(
-            domain: "OpenToolbox.PortsAndLocks",
-            code: Int(result.status ?? -1),
-            userInfo: [
-                NSLocalizedDescriptionKey: stderr.isEmpty
-                    ? coreLocalized("lsof failed with exit status \(result.status ?? -1).")
-                    : stderr,
-            ]
-        )
+        let stderr = String(decoding: result.stderr, as: UTF8.self)
+        let outcome = try classifyLsofOutput(status: result.status, stdout: stdout, stderr: stderr)
+        return (outcome, before, after)
     }
 
-    public static func terminateProcess(pid: Int32, expectedStart: ProcessStartTime?) throws {
-        let selfPID = getpid()
-        guard pid > 1, pid != selfPID else {
-            throw PortsAndLocksError.protectedProcess(pid)
+    static func stableIdentityLookup(
+        before: [Int32: ProcessIdentity],
+        after: [Int32: ProcessIdentity],
+        uid: UInt32
+    ) -> (Int32) -> ProcessIdentity? {
+        { pid in
+            guard let pre = before[pid], let post = after[pid], pre == post, pre.uid == uid else {
+                return nil
+            }
+            return pre
         }
-        guard let live = processInfo(for: pid) else {
-            throw PortsAndLocksError.processNotFound(pid)
+    }
+
+    public static func terminateProcess(
+        _ identity: ProcessIdentity,
+        currentUID: UInt32 = getuid(),
+        currentPID: Int32 = getpid(),
+        liveLookup: (Int32) -> ProcessIdentity? = Self.processIdentity(for:),
+        signal: (Int32, Int32) -> Int32 = Darwin.kill
+    ) throws {
+        guard identity.pid > 1, identity.pid != currentPID else {
+            throw PortsAndLocksError.protectedProcess(identity.pid)
         }
-        guard live.uid == getuid() else {
-            throw PortsAndLocksError.permissionDenied(pid)
+        guard identity.uid == currentUID else {
+            throw PortsAndLocksError.permissionDenied(identity.pid)
         }
-        if let expectedStart, live.startTime != expectedStart {
-            throw PortsAndLocksError.processChanged(pid)
+        guard let live = liveLookup(identity.pid) else {
+            throw PortsAndLocksError.processNotFound(identity.pid)
         }
-        if kill(pid, SIGTERM) != 0 {
+        guard live.uid == currentUID else {
+            throw PortsAndLocksError.permissionDenied(identity.pid)
+        }
+        guard live == identity else {
+            throw PortsAndLocksError.processChanged(identity.pid)
+        }
+        if signal(identity.pid, SIGTERM) != 0 {
             let code = errno
             switch code {
-            case ESRCH: throw PortsAndLocksError.processNotFound(pid)
-            case EPERM: throw PortsAndLocksError.permissionDenied(pid)
-            default: throw PortsAndLocksError.terminateFailed(pid, code)
+            case ESRCH: throw PortsAndLocksError.processNotFound(identity.pid)
+            case EPERM: throw PortsAndLocksError.permissionDenied(identity.pid)
+            default: throw PortsAndLocksError.terminateFailed(identity.pid, code)
             }
         }
     }
@@ -258,17 +341,21 @@ public enum PortsAndLocks {
         defaultProtocol: String = "TCP",
         currentUID: UInt32,
         currentPID: Int32,
-        startTimeLookup: ((Int32) -> ProcessStartTime?)? = nil
+        identityLookup: ((Int32) -> ProcessIdentity?)? = nil
     ) -> [NetworkPortEntry] {
         var results: [NetworkPortEntry] = []
         var seen: Set<String> = []
-        var startTimeCache: [Int32: ProcessStartTime?] = [:]
+        var identityCache: [Int32: ProcessIdentity?] = [:]
 
-        func cachedStartTime(for pid: Int32) -> ProcessStartTime? {
-            guard let lookup = startTimeLookup else { return nil }
-            if let existing = startTimeCache[pid] { return existing }
-            let computed = lookup(pid)
-            startTimeCache[pid] = computed
+        func resolvedIdentity(for pid: Int32, reportedUID: UInt32?) -> ProcessIdentity? {
+            guard reportedUID == currentUID, pid > 1, pid != currentPID, let lookup = identityLookup else {
+                return nil
+            }
+            if let existing = identityCache[pid] { return existing }
+            let computed = lookup(pid).flatMap { candidate in
+                candidate.pid == pid && candidate.uid == currentUID ? candidate : nil
+            }
+            identityCache[pid] = computed
             return computed
         }
 
@@ -293,10 +380,9 @@ public enum PortsAndLocks {
             guard let parsed = parseEndpoint(name) else { return }
 
             let effectiveProto = proto.isEmpty ? defaultProtocol : proto
-            let id = "\(pid)-\(effectiveProto)-\(parsed.address):\(parsed.port)"
+            let id = "\(pid)-\(effectiveProto)-\(ipVersion)-\(parsed.address):\(parsed.port)"
             guard seen.insert(id).inserted else { return }
 
-            let terminable = (uid == currentUID) && pid > 1 && pid != currentPID
             results.append(NetworkPortEntry(
                 id: id,
                 pid: pid,
@@ -308,8 +394,7 @@ public enum PortsAndLocks {
                 address: parsed.address,
                 port: parsed.port,
                 endpoint: name,
-                canTerminate: terminable,
-                startTime: terminable ? cachedStartTime(for: pid) : nil
+                processIdentity: resolvedIdentity(for: pid, reportedUID: uid)
             ))
         }
 
@@ -352,17 +437,21 @@ public enum PortsAndLocks {
         _ output: String,
         currentUID: UInt32,
         currentPID: Int32,
-        startTimeLookup: ((Int32) -> ProcessStartTime?)? = nil
+        identityLookup: ((Int32) -> ProcessIdentity?)? = nil
     ) -> [FileLockEntry] {
         var results: [FileLockEntry] = []
         var seen: Set<String> = []
-        var startTimeCache: [Int32: ProcessStartTime?] = [:]
+        var identityCache: [Int32: ProcessIdentity?] = [:]
 
-        func cachedStartTime(for pid: Int32) -> ProcessStartTime? {
-            guard let lookup = startTimeLookup else { return nil }
-            if let existing = startTimeCache[pid] { return existing }
-            let computed = lookup(pid)
-            startTimeCache[pid] = computed
+        func resolvedIdentity(for pid: Int32, reportedUID: UInt32?) -> ProcessIdentity? {
+            guard reportedUID == currentUID, pid > 1, pid != currentPID, let lookup = identityLookup else {
+                return nil
+            }
+            if let existing = identityCache[pid] { return existing }
+            let computed = lookup(pid).flatMap { candidate in
+                candidate.pid == pid && candidate.uid == currentUID ? candidate : nil
+            }
+            identityCache[pid] = computed
             return computed
         }
 
@@ -387,7 +476,6 @@ public enum PortsAndLocks {
             let id = "\(pid)-\(fd)-\(path)"
             guard seen.insert(id).inserted else { return }
 
-            let terminable = (uid == currentUID) && pid > 1 && pid != currentPID
             results.append(FileLockEntry(
                 id: id,
                 pid: pid,
@@ -397,8 +485,7 @@ public enum PortsAndLocks {
                 fd: fd,
                 fileType: fileType,
                 path: path,
-                canTerminate: terminable,
-                startTime: terminable ? cachedStartTime(for: pid) : nil
+                processIdentity: resolvedIdentity(for: pid, reportedUID: uid)
             ))
         }
 
@@ -487,11 +574,7 @@ public enum PortsAndLocks {
         }
     }
 
-    private static func processStartTime(for pid: Int32) -> ProcessStartTime? {
-        processInfo(for: pid)?.startTime
-    }
-
-    private static func processInfo(for pid: Int32) -> (uid: UInt32, startTime: ProcessStartTime)? {
+    static func processIdentity(for pid: Int32) -> ProcessIdentity? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.size
@@ -502,12 +585,53 @@ public enum PortsAndLocks {
               size == MemoryLayout<kinfo_proc>.size,
               info.kp_proc.p_pid == pid
         else { return nil }
-        return (
+        return ProcessIdentity(
+            pid: pid,
             uid: info.kp_eproc.e_ucred.cr_uid,
             startTime: ProcessStartTime(
                 seconds: info.kp_proc.p_starttime.tv_sec,
                 microseconds: info.kp_proc.p_starttime.tv_usec
             )
         )
+    }
+
+    private static func snapshotUserProcesses(uid: UInt32) -> [Int32: ProcessIdentity] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: uid)]
+        var size = 0
+        let probe = mib.withUnsafeMutableBufferPointer { buffer in
+            sysctl(buffer.baseAddress, UInt32(buffer.count), nil, &size, nil, 0)
+        }
+        guard probe == 0, size > 0 else { return [:] }
+
+        let stride = MemoryLayout<kinfo_proc>.stride
+        let capacity = (size / stride) + 16
+        var entries = [kinfo_proc](repeating: kinfo_proc(), count: capacity)
+        var actualSize = capacity * stride
+
+        let fetched = mib.withUnsafeMutableBufferPointer { mibBuffer in
+            entries.withUnsafeMutableBytes { rawBuffer in
+                sysctl(mibBuffer.baseAddress, UInt32(mibBuffer.count), rawBuffer.baseAddress, &actualSize, nil, 0)
+            }
+        }
+        guard fetched == 0 else { return [:] }
+
+        let count = actualSize / stride
+        var map: [Int32: ProcessIdentity] = [:]
+        map.reserveCapacity(count)
+        for index in 0..<count {
+            let entry = entries[index]
+            let pid = entry.kp_proc.p_pid
+            let procUID = entry.kp_eproc.e_ucred.cr_uid
+            guard pid > 0, procUID == uid else { continue }
+            map[pid] = ProcessIdentity(
+                pid: pid,
+                uid: procUID,
+                startTime: ProcessStartTime(
+                    seconds: entry.kp_proc.p_starttime.tv_sec,
+                    microseconds: entry.kp_proc.p_starttime.tv_usec
+                )
+            )
+        }
+        return map
     }
 }

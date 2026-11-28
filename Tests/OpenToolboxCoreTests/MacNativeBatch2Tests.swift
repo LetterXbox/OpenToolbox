@@ -113,6 +113,35 @@ struct MacNativeBatch2Tests {
             }
             """
         #expect(LaunchAgents.parseLaunchctlPrintPath(printSample) == "/Users/alice/Library/LaunchAgents/com.example.sync.plist")
+        #expect(
+            LaunchAgents.classifyLaunchctlPrint(status: 0, stdout: printSample, stderr: "")
+                == .loaded(plistPath: "/Users/alice/Library/LaunchAgents/com.example.sync.plist")
+        )
+        #expect(
+            LaunchAgents.classifyLaunchctlPrint(status: 0, stdout: "gui/501/com.example.sync = {\n state = running\n}", stderr: "")
+                == .loadedWithoutPath
+        )
+        #expect(
+            LaunchAgents.classifyLaunchctlPrint(status: 113, stdout: "", stderr: "Could not find service")
+                == .notLoaded
+        )
+        if case .lookupFailed = LaunchAgents.classifyLaunchctlPrint(status: 1, stdout: "", stderr: "permission error") {
+        } else {
+            Issue.record("Expected lookupFailed on non-113 launchctl print error")
+        }
+
+        let bootoutAndListFailed = LaunchAgents.classifyToggleOutcome(
+            enabled: false,
+            label: "com.example.sync",
+            stepStatus: 5,
+            stepStderr: "Boot-out failed: 5: Input/output error",
+            liveListResult: .failure(CocoaError(.fileReadUnknown))
+        )
+        if case .partial(let message) = bootoutAndListFailed {
+            #expect(message.contains("Boot-out failed"))
+        } else {
+            Issue.record("Expected .partial when both bootout and launchctl list fail")
+        }
 
         try await withTemporaryDirectory { directory in
             let userDir = directory.appending(path: "UserLaunchAgents", directoryHint: .isDirectory)
@@ -231,30 +260,55 @@ struct MacNativeBatch2Tests {
                 _ = try FileMetadataTool.validateCleanupRoot(URL(fileURLWithPath: "/System"))
             }
 
+            #expect(FileMetadataTool.validAppleDoubleCompanionName(for: "._.") == nil)
+            #expect(FileMetadataTool.validAppleDoubleCompanionName(for: "._..") == nil)
+            #expect(FileMetadataTool.validAppleDoubleCompanionName(for: "._IMG_001.JPG") == "IMG_001.JPG")
+            #expect(FileMetadataTool.parseAppleDouble(makeAppleDoubleWithEntryID(7, payload: Data("unknown".utf8))) == nil)
+            #expect(FileMetadataTool.parseAppleDouble(makeAppleDoubleWithEntryID(9, payload: Data(repeating: 1, count: 16))) == nil)
+            let attrParsed = try #require(
+                FileMetadataTool.parseAppleDouble(
+                    makeAppleDoubleWithEmbeddedAttr(name: "com.example.tag", value: Data("hello".utf8))
+                )
+            )
+            #expect(attrParsed.extendedAttributes.count == 1)
+            #expect(attrParsed.extendedAttributes.first?.0 == "com.example.tag")
+            #expect(attrParsed.extendedAttributes.first?.1 == Data("hello".utf8))
+
             let usbFolder = directory.appending(path: "USBDrive", directoryHint: .isDirectory)
             let subFolder = usbFolder.appending(path: "Photos", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: subFolder, withIntermediateDirectories: true)
             let ds1 = usbFolder.appending(path: ".DS_Store")
             let ds2 = subFolder.appending(path: ".DS_Store")
             let normal = subFolder.appending(path: "IMG_001.JPG")
+            let conflicting = subFolder.appending(path: "CONFLICT.JPG")
             let validAppleDouble = subFolder.appending(path: "._IMG_001.JPG")
+            let conflictAppleDouble = subFolder.appending(path: "._CONFLICT.JPG")
             let orphanAppleDouble = subFolder.appending(path: "._orphan.dat")
+            let dotDotAppleDouble = subFolder.appending(path: "._..")
             try Data("ds1".utf8).write(to: ds1)
             try Data("ds2".utf8).write(to: ds2)
             try Data("img".utf8).write(to: normal)
+            try Data("conflict".utf8).write(to: conflicting)
+            try setAttr(name: "com.apple.ResourceFork", value: Data("existing-rsrc".utf8), at: conflicting)
             try makeAppleDouble(resourceFork: Data("rsrc".utf8)).write(to: validAppleDouble)
+            try makeAppleDouble(resourceFork: Data("different-rsrc".utf8)).write(to: conflictAppleDouble)
             try makeAppleDouble(resourceFork: Data("orphan".utf8)).write(to: orphanAppleDouble)
+            try makeAppleDouble(resourceFork: Data("parent-escape".utf8)).write(to: dotDotAppleDouble)
 
             let scan = try FileMetadataTool.scanCleanupFolder(at: usbFolder)
             #expect(scan.dsStoreFiles.count == 2)
-            #expect(scan.appleDoubleFiles.count == 2)
+            #expect(scan.appleDoubleFiles.count == 3)
 
             let adOutcome = try FileMetadataTool.mergeAndCleanAppleDoubleFiles(from: scan)
-            #expect(adOutcome == CleanupActionOutcome(cleaned: 1, skipped: 1))
+            #expect(adOutcome == CleanupActionOutcome(cleaned: 1, skipped: 2))
             #expect(!FileManager.default.fileExists(atPath: validAppleDouble.path))
+            #expect(FileManager.default.fileExists(atPath: conflictAppleDouble.path))
             #expect(FileManager.default.fileExists(atPath: orphanAppleDouble.path))
+            #expect(FileManager.default.fileExists(atPath: dotDotAppleDouble.path))
             let mergedInspect = try FileMetadataTool.inspect(at: normal)
             #expect(mergedInspect.attributes.contains { $0.name == "com.apple.ResourceFork" && $0.data == Data("rsrc".utf8) })
+            let conflictInspect = try FileMetadataTool.inspect(at: conflicting)
+            #expect(conflictInspect.attributes.contains { $0.name == "com.apple.ResourceFork" && $0.data == Data("existing-rsrc".utf8) })
 
             try FileManager.default.removeItem(at: ds2)
             try Data("replaced".utf8).write(to: ds2)
@@ -275,6 +329,10 @@ struct MacNativeBatch2Tests {
     }
 
     private func makeAppleDouble(resourceFork: Data) -> Data {
+        makeAppleDoubleWithEntryID(2, payload: resourceFork)
+    }
+
+    private func makeAppleDoubleWithEntryID(_ entryID: UInt32, payload: Data) -> Data {
         var data = Data()
         func appendBE32(_ v: UInt32) {
             data.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
@@ -287,11 +345,47 @@ struct MacNativeBatch2Tests {
         data.append(contentsOf: [UInt8](repeating: 0, count: 16))
         appendBE16(1)
         let payloadOffset: UInt32 = 26 + 12
-        appendBE32(2)
+        appendBE32(entryID)
         appendBE32(payloadOffset)
-        appendBE32(UInt32(resourceFork.count))
-        data.append(resourceFork)
+        appendBE32(UInt32(payload.count))
+        data.append(payload)
         return data
+    }
+
+    private func makeAppleDoubleWithEmbeddedAttr(name: String, value: Data) -> Data {
+        let nameBytes = Array(name.utf8) + [0]
+        let entrySize = 11 + nameBytes.count
+        let paddedEntrySize = (entrySize + 3) & ~3
+        let entry9Offset = 26 + 12
+        let attrHeaderOffset = entry9Offset + 34
+        let dataStart = attrHeaderOffset + 36 + paddedEntrySize
+        let totalSize = dataStart + value.count
+
+        var payload = Data(repeating: 0, count: 34)
+        func appendBE32(_ v: UInt32) {
+            payload.append(contentsOf: [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        func appendBE16(_ v: UInt16) {
+            payload.append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+        }
+        appendBE32(0x4154_5452)
+        appendBE32(0)
+        appendBE32(UInt32(totalSize))
+        appendBE32(UInt32(dataStart))
+        appendBE32(UInt32(value.count))
+        payload.append(contentsOf: [UInt8](repeating: 0, count: 12))
+        appendBE16(0)
+        appendBE16(1)
+        appendBE32(UInt32(dataStart))
+        appendBE32(UInt32(value.count))
+        appendBE16(0)
+        payload.append(UInt8(nameBytes.count))
+        payload.append(contentsOf: nameBytes)
+        if paddedEntrySize > entrySize {
+            payload.append(contentsOf: [UInt8](repeating: 0, count: paddedEntrySize - entrySize))
+        }
+        payload.append(value)
+        return makeAppleDoubleWithEntryID(9, payload: payload)
     }
 
     @Test func packageInspectorPreservesSpacesAndRefusesEscapingSymlinks() async throws {
@@ -334,14 +428,16 @@ struct MacNativeBatch2Tests {
         try await withTemporaryDirectory { directory in
             let staging = directory.appending(path: "staging", directoryHint: .isDirectory)
             let expanded = staging.appending(path: "expanded", directoryHint: .isDirectory)
+            let boms = staging.appending(path: "boms", directoryHint: .isDirectory)
             let sub = expanded.appending(path: "Comp.pkg", directoryHint: .isDirectory)
             let outside = directory.appending(path: "secret.xml")
             try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: boms, withIntermediateDirectories: true)
             try xml.write(to: outside)
             try FileManager.default.createSymbolicLink(at: sub.appending(path: "PackageInfo"), withDestinationURL: outside)
             try FileManager.default.createSymbolicLink(at: sub.appending(path: "Bom"), withDestinationURL: outside)
 
-            let scanned = PackageInspector.scanExpandedComponents(expandedDir: expanded, stagingRoot: staging)
+            let scanned = PackageInspector.scanExpandedComponents(stagingRoot: staging, bomCopiesDir: boms)
             #expect(scanned.isEmpty)
         }
 

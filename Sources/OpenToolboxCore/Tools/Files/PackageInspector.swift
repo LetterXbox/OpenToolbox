@@ -85,6 +85,7 @@ public enum PackageInspector {
     private static let pkgutil = "/usr/sbin/pkgutil"
     private static let lsbom = "/usr/bin/lsbom"
     private static let maxMetadataReadBytes = 2 * 1024 * 1024
+    private static let maxBomCopyBytes = 64 * 1024 * 1024
 
     public static func isValidReceiptID(_ id: String) -> Bool {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_@+"))
@@ -112,14 +113,16 @@ public enum PackageInspector {
         let stagingRoot = FileManager.default.temporaryDirectory
             .appending(path: "OpenToolbox-PKG-\(UUID().uuidString)", directoryHint: .isDirectory)
         let expandedDir = stagingRoot.appending(path: "expanded", directoryHint: .isDirectory)
+        let bomCopiesDir = stagingRoot.appending(path: "boms", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: bomCopiesDir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
 
         // pkgutil --expand reads only package metadata and Bom archives without running scripts or extracting payloads.
         _ = try await MacUtilityCommand.run(pkgutil, arguments: ["--expand", standardized.path, expandedDir.path])
 
         let scanned = await Task.detached(priority: .userInitiated) {
-            scanExpandedComponents(expandedDir: expandedDir, stagingRoot: stagingRoot)
+            scanExpandedComponents(stagingRoot: stagingRoot, expandedSubdirName: "expanded", bomCopiesDir: bomCopiesDir)
         }.value
 
         var components: [PackageComponentInfo] = []
@@ -236,34 +239,35 @@ public enum PackageInspector {
         }
     }
 
-    static func scanExpandedComponents(expandedDir: URL, stagingRoot: URL) -> [ScannedComponent] {
-        let resolvedRoot = stagingRoot.standardizedFileURL.resolvingSymlinksInPath().path
-        let rootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+    static func scanExpandedComponents(
+        stagingRoot: URL,
+        expandedSubdirName: String = "expanded",
+        bomCopiesDir: URL
+    ) -> [ScannedComponent] {
+        let stagingFD = open(stagingRoot.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard stagingFD >= 0 else { return [] }
+        defer { close(stagingFD) }
 
-        let rootFD = open(expandedDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let rootFD = openat(stagingFD, expandedSubdirName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard rootFD >= 0 else { return [] }
 
-        func inspectComponent(dirFD: Int32, dirURL: URL, name: String) -> ScannedComponent? {
+        func inspectComponent(dirFD: Int32, name: String) -> ScannedComponent? {
             let infoData = readRegularChild(named: "PackageInfo", in: dirFD, maxBytes: maxMetadataReadBytes)
             let parsedInfo = infoData.flatMap(parsePackageInfoXML)
 
-            var bomURL: URL?
-            var bomStat = stat()
-            if fstatat(dirFD, "Bom", &bomStat, AT_SYMLINK_NOFOLLOW) == 0,
-               (bomStat.st_mode & S_IFMT) == S_IFREG
-            {
-                let candidate = dirURL.appending(path: "Bom", directoryHint: .notDirectory)
-                let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath().path
-                if resolved.hasPrefix(rootPrefix) {
-                    bomURL = candidate
+            var privateBomURL: URL?
+            if let bomData = readRegularChild(named: "Bom", in: dirFD, maxBytes: maxBomCopyBytes) {
+                let copyURL = bomCopiesDir.appending(path: "bom-\(UUID().uuidString)", directoryHint: .notDirectory)
+                if (try? bomData.write(to: copyURL, options: .withoutOverwriting)) != nil {
+                    privateBomURL = copyURL
                 }
             }
 
-            guard parsedInfo != nil || bomURL != nil else { return nil }
-            return ScannedComponent(name: name, info: parsedInfo, verifiedBomURL: bomURL)
+            guard parsedInfo != nil || privateBomURL != nil else { return nil }
+            return ScannedComponent(name: name, info: parsedInfo, verifiedBomURL: privateBomURL)
         }
 
-        if let flat = inspectComponent(dirFD: rootFD, dirURL: expandedDir, name: expandedDir.lastPathComponent) {
+        if let flat = inspectComponent(dirFD: rootFD, name: expandedSubdirName) {
             close(rootFD)
             return [flat]
         }
@@ -288,11 +292,7 @@ public enum PackageInspector {
             guard childFD >= 0 else { continue }
             defer { close(childFD) }
 
-            let childURL = expandedDir.appending(path: name, directoryHint: .isDirectory)
-            let resolvedChild = childURL.standardizedFileURL.resolvingSymlinksInPath().path
-            guard resolvedChild.hasPrefix(rootPrefix) else { continue }
-
-            if let component = inspectComponent(dirFD: childFD, dirURL: childURL, name: name) {
+            if let component = inspectComponent(dirFD: childFD, name: name) {
                 results.append(component)
             }
         }

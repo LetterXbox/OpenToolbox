@@ -79,8 +79,11 @@ enum MacUtilityCommand {
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let fd = handle.fileDescriptor
-                _ = fcntl(fd, F_SETNOSIGPIPE, 1)
                 defer { try? handle.close() }
+                guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else {
+                    continuation.resume(returning: errno)
+                    return
+                }
                 var writeError: Int32?
                 data.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return }

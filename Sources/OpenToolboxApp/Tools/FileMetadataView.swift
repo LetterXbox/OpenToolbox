@@ -581,17 +581,18 @@ struct FileMetadataView: View {
 
             switch result {
             case .success(let outcome):
-                if outcome.skipped == 0 {
-                    scanCleanup(
-                        scan.rootURL,
-                        preservingMessage: L("Merged and removed \(outcome.cleaned) AppleDouble files.")
-                    )
+                let warningText = formatCleanupWarning(
+                    summary: outcome.skipped > 0
+                        ? L("Merged and removed \(outcome.cleaned) AppleDouble files; kept \(outcome.skipped) unmergeable, conflicting, or changed files.")
+                        : nil,
+                    details: outcome.warnings
+                )
+                if let warningText {
+                    scanCleanup(scan.rootURL, preservingWarning: warningText)
                 } else {
                     scanCleanup(
                         scan.rootURL,
-                        preservingWarning: L(
-                            "Merged and removed \(outcome.cleaned) AppleDouble files; kept \(outcome.skipped) unmergeable or changed files."
-                        )
+                        preservingMessage: L("Merged and removed \(outcome.cleaned) AppleDouble files.")
                     )
                 }
             case .failure(let error):
@@ -621,22 +622,28 @@ struct FileMetadataView: View {
 
             switch result {
             case .success(let outcome):
-                if outcome.skipped == 0 {
-                    scanCleanup(
-                        scan.rootURL,
-                        preservingMessage: L("Deleted \(outcome.cleaned) .DS_Store files.")
-                    )
+                let warningText = formatCleanupWarning(
+                    summary: outcome.skipped > 0
+                        ? L("Deleted \(outcome.cleaned) .DS_Store files; skipped \(outcome.skipped) changed or protected files.")
+                        : nil,
+                    details: outcome.warnings
+                )
+                if let warningText {
+                    scanCleanup(scan.rootURL, preservingWarning: warningText)
                 } else {
                     scanCleanup(
                         scan.rootURL,
-                        preservingWarning: L(
-                            "Deleted \(outcome.cleaned) .DS_Store files; skipped \(outcome.skipped) changed or protected files."
-                        )
+                        preservingMessage: L("Deleted \(outcome.cleaned) .DS_Store files.")
                     )
                 }
             case .failure(let error):
                 scanCleanup(scan.rootURL, preservingError: error.localizedDescription)
             }
         }
+    }
+
+    private func formatCleanupWarning(summary: String?, details: [String]) -> String? {
+        let parts = ([summary].compactMap { $0 }) + details
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 }

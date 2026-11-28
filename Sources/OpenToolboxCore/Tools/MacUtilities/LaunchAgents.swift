@@ -114,6 +114,7 @@ public enum LaunchAgentsError: Error, Equatable, LocalizedError {
     case plistChanged(String)
     case ambiguousLabel(String)
     case symlinkRefused(String)
+    case verificationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -129,8 +130,17 @@ public enum LaunchAgentsError: Error, Equatable, LocalizedError {
             coreLocalized("“\(label)” is declared by another launch agent or loaded from a different plist.")
         case .symlinkRefused(let path):
             coreLocalized("“\(path)” is a symbolic link and cannot be modified here.")
+        case .verificationFailed(let detail):
+            coreLocalized("Could not verify the running launch agent state: \(detail)")
         }
     }
+}
+
+enum LoadedJobLookup: Equatable, Sendable {
+    case notLoaded
+    case loaded(plistPath: String)
+    case loadedWithoutPath
+    case lookupFailed(String)
 }
 
 public enum LaunchAgents {
@@ -237,14 +247,8 @@ public enum LaunchAgents {
         let uid = getuid()
         let target = "gui/\(uid)/\(entry.label)"
 
-        let loadedPath = await loadedJobPlistPath(target: target)
-        if let loadedPath {
-            let resolvedLoaded = URL(fileURLWithPath: loadedPath).standardizedFileURL.resolvingSymlinksInPath().path
-            let resolvedEntry = entry.plistURL.standardizedFileURL.resolvingSymlinksInPath().path
-            if resolvedLoaded != resolvedEntry {
-                throw LaunchAgentsError.ambiguousLabel(entry.label)
-            }
-        }
+        let lookup = await inspectLoadedJob(target: target)
+        try verifyLoadedJobOwnership(lookup, for: entry)
 
         if enabled {
             _ = try await MacUtilityCommand.run(launchctl, arguments: ["enable", target])
@@ -252,33 +256,115 @@ public enum LaunchAgents {
             let bootstrap = try await MacUtilityCommand.execute(
                 launchctl, arguments: ["bootstrap", "gui/\(uid)", entry.plistURL.path]
             )
+            let liveResult: Result<[String: LaunchctlProcessState], any Error>
             if bootstrap.status == 0 {
-                return .completed(coreLocalized("Enabled and loaded \(entry.label)."))
+                liveResult = .success([:])
+            } else {
+                do {
+                    liveResult = .success(try await readLaunchctlList())
+                } catch {
+                    liveResult = .failure(error)
+                }
             }
-            let live = (try? await readLaunchctlList()) ?? [:]
-            if bootstrap.status == 37 && live[entry.label] != nil {
-                return .completed(coreLocalized("Enabled \(entry.label) (already loaded)."))
-            }
-            let detail = String(decoding: bootstrap.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let reason = detail.isEmpty
-                ? coreLocalized("launchctl bootstrap exited with status \(bootstrap.status ?? -1).")
-                : detail
-            return .partial(coreLocalized("Enabled \(entry.label) for future launches, but loading failed: \(reason)"))
+            return classifyToggleOutcome(
+                enabled: true,
+                label: entry.label,
+                stepStatus: bootstrap.status,
+                stepStderr: String(decoding: bootstrap.stderr, as: UTF8.self),
+                liveListResult: liveResult
+            )
         } else {
             _ = try await MacUtilityCommand.run(launchctl, arguments: ["disable", target])
             let bootout = try await MacUtilityCommand.execute(launchctl, arguments: ["bootout", target])
+            let liveResult: Result<[String: LaunchctlProcessState], any Error>
             if bootout.status == 0 {
-                return .completed(coreLocalized("Disabled and unloaded \(entry.label)."))
+                liveResult = .success([:])
+            } else {
+                do {
+                    liveResult = .success(try await readLaunchctlList())
+                } catch {
+                    liveResult = .failure(error)
+                }
             }
-            let live = (try? await readLaunchctlList()) ?? [:]
-            if live[entry.label] == nil {
-                return .completed(coreLocalized("Disabled \(entry.label)."))
+            return classifyToggleOutcome(
+                enabled: false,
+                label: entry.label,
+                stepStatus: bootout.status,
+                stepStderr: String(decoding: bootout.stderr, as: UTF8.self),
+                liveListResult: liveResult
+            )
+        }
+    }
+
+    static func verifyLoadedJobOwnership(_ lookup: LoadedJobLookup, for entry: LaunchAgentEntry) throws {
+        switch lookup {
+        case .notLoaded:
+            return
+        case .loaded(let loadedPath):
+            let resolvedLoaded = URL(fileURLWithPath: loadedPath).standardizedFileURL.resolvingSymlinksInPath().path
+            let resolvedEntry = entry.plistURL.standardizedFileURL.resolvingSymlinksInPath().path
+            guard resolvedLoaded == resolvedEntry else {
+                throw LaunchAgentsError.ambiguousLabel(entry.label)
             }
-            let detail = String(decoding: bootout.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let reason = detail.isEmpty
-                ? coreLocalized("launchctl bootout exited with status \(bootout.status ?? -1).")
-                : detail
-            return .partial(coreLocalized("Disabled \(entry.label) for future launches, but it is still loaded: \(reason)"))
+        case .loadedWithoutPath:
+            throw LaunchAgentsError.ambiguousLabel(entry.label)
+        case .lookupFailed(let detail):
+            throw LaunchAgentsError.verificationFailed(detail)
+        }
+    }
+
+    static func classifyLaunchctlPrint(status: Int32?, stdout: String, stderr: String) -> LoadedJobLookup {
+        if status == 0 {
+            if let path = parseLaunchctlPrintPath(stdout) {
+                return .loaded(plistPath: path)
+            }
+            return .loadedWithoutPath
+        }
+        let combined = (stderr + "\n" + stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == 113 || combined.localizedCaseInsensitiveContains("Could not find service") {
+            return .notLoaded
+        }
+        let detail = combined.isEmpty
+            ? coreLocalized("launchctl print exited with status \(status ?? -1).")
+            : combined
+        return .lookupFailed(detail)
+    }
+
+    static func classifyToggleOutcome(
+        enabled: Bool,
+        label: String,
+        stepStatus: Int32?,
+        stepStderr: String,
+        liveListResult: Result<[String: LaunchctlProcessState], any Error>
+    ) -> LaunchAgentToggleOutcome {
+        let trimmedErr = stepStderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if enabled {
+            if stepStatus == 0 {
+                return .completed(coreLocalized("Enabled and loaded \(label)."))
+            }
+            if stepStatus == 37, case .success(let live) = liveListResult, live[label] != nil {
+                return .completed(coreLocalized("Enabled \(label) (already loaded)."))
+            }
+            let reason = trimmedErr.isEmpty
+                ? coreLocalized("launchctl bootstrap exited with status \(stepStatus ?? -1).")
+                : trimmedErr
+            return .partial(coreLocalized("Enabled \(label) for future launches, but loading failed: \(reason)"))
+        } else {
+            if stepStatus == 0 {
+                return .completed(coreLocalized("Disabled and unloaded \(label)."))
+            }
+            if case .success(let live) = liveListResult, live[label] == nil {
+                return .completed(coreLocalized("Disabled \(label)."))
+            }
+            let reason = trimmedErr.isEmpty
+                ? coreLocalized("launchctl bootout exited with status \(stepStatus ?? -1).")
+                : trimmedErr
+            if case .failure = liveListResult {
+                return .partial(
+                    coreLocalized("Disabled \(label) for future launches, but unloading failed and live status could not be verified: \(reason)")
+                )
+            }
+            return .partial(coreLocalized("Disabled \(label) for future launches, but it is still loaded: \(reason)"))
         }
     }
 
@@ -339,11 +425,17 @@ public enum LaunchAgents {
     }
 
     @MainActor
-    private static func loadedJobPlistPath(target: String) async -> String? {
-        guard let result = try? await MacUtilityCommand.execute(launchctl, arguments: ["print", target]),
-              result.status == 0
-        else { return nil }
-        return parseLaunchctlPrintPath(String(decoding: result.stdout, as: UTF8.self))
+    private static func inspectLoadedJob(target: String) async -> LoadedJobLookup {
+        do {
+            let result = try await MacUtilityCommand.execute(launchctl, arguments: ["print", target])
+            return classifyLaunchctlPrint(
+                status: result.status,
+                stdout: String(decoding: result.stdout, as: UTF8.self),
+                stderr: String(decoding: result.stderr, as: UTF8.self)
+            )
+        } catch {
+            return .lookupFailed(error.localizedDescription)
+        }
     }
 
     static func parseLaunchctlPrintPath(_ output: String) -> String? {

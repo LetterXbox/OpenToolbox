@@ -200,6 +200,7 @@ struct PlistToolView: View {
         let requestID = UUID()
         convertRequestID = requestID
         isWorking = true
+        result = nil
         exportedURL = nil
         error = nil
 
@@ -238,6 +239,8 @@ struct PlistToolView: View {
                     rawInput = nextText
                 }
             case .failure(let failure):
+                loadedFileURL = nil
+                loadedByteCount = nil
                 result = nil
                 self.error = failure.localizedDescription
             }
@@ -248,10 +251,10 @@ struct PlistToolView: View {
         convertTask?.cancel()
         let requestID = UUID()
         convertRequestID = requestID
+        result = nil
         exportedURL = nil
 
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            result = nil
             error = nil
             isWorking = false
             return

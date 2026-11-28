@@ -304,12 +304,22 @@ public enum PortsAndLocks {
         }
     }
 
-    public static func terminateProcess(
+    public static func terminateProcess(_ identity: ProcessIdentity) throws {
+        try terminateProcess(
+            identity,
+            currentUID: getuid(),
+            currentPID: getpid(),
+            liveLookup: Self.processIdentity(for:),
+            signal: Darwin.kill
+        )
+    }
+
+    static func terminateProcess(
         _ identity: ProcessIdentity,
-        currentUID: UInt32 = getuid(),
-        currentPID: Int32 = getpid(),
-        liveLookup: (Int32) -> ProcessIdentity? = Self.processIdentity(for:),
-        signal: (Int32, Int32) -> Int32 = Darwin.kill
+        currentUID: UInt32,
+        currentPID: Int32,
+        liveLookup: (Int32) -> ProcessIdentity?,
+        signal: (Int32, Int32) -> Int32
     ) throws {
         guard identity.pid > 1, identity.pid != currentPID else {
             throw PortsAndLocksError.protectedProcess(identity.pid)

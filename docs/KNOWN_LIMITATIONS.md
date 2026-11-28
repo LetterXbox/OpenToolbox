@@ -2,7 +2,7 @@
 
 ## Signing, platforms, and updates
 
-- **Ad-hoc signing.** Releases are not notarized with an Apple Developer ID, so first launch requires **Open Anyway** in **System Settings → Privacy & Security**. Because the signature is ad-hoc, it proves the app bundle is intact rather than publisher identity, and trust in an update rests on the GitHub release. After an update, macOS may prompt again for **Screen Recording**, **Microphone**, **Speech Recognition**, and **Location** permissions.
+- **Ad-hoc signing.** Releases are not notarized with an Apple Developer ID, so first launch requires **Open Anyway** in **System Settings → Privacy & Security**. Because the signature is ad-hoc, it proves the app bundle is intact rather than publisher identity, and trust in an update rests on the GitHub release. After an update, macOS may prompt again for **Screen Recording**, **Microphone**, **Speech Recognition**, **Location**, and **Local Network** permissions.
 - **Intel Macs untested.** The universal disk image includes Intel code, but releases are tested only on Apple silicon.
 - **Read-only or translocated app locations.** If OpenToolbox cannot write to its own folder or runs from a temporary location, the update window links to GitHub Releases instead of self-updating.
 - **Updates apply on restart or quit.** While OpenToolbox stays running in the menu bar, a ready update waits until you choose **Restart to Update** or quit.
@@ -32,3 +32,12 @@
 - **Zip & Unzip.** Refuses archives containing symlinks, hardlinks, or special files rather than publishing them.
 - **Download Video.** Uses on-demand `yt-dlp` and `ffmpeg`; upstream site changes may require a newer `yt-dlp` build.
 - **Disk Speed Test.** Creates and removes an uncached test file from the target folder before writing test data so it does not stay behind once the test starts. If removing that file fails, the test stops before writing and shows its path so you can delete it.
+
+## Mac utilities, packages, and property lists
+
+- **User-space permissions only.** Mac utilities run without administrator prompts. Launch Agents can enable and disable only your user agents in `~/Library/LaunchAgents`; `/Library/LaunchAgents` and `/Library/LaunchDaemons` are read-only. Ports & File Locks lists only processes and open files visible to your account, and can quit only processes you own.
+- **File Metadata & Cleanup.** Folder cleanup refuses system folders, symlinks, and your home folder root. AppleDouble (`._*`) cleanup merges and deletes a sidecar only when its companion file exists, has no conflicting extended attributes, and neither file changes during the merge; other sidecars remain on disk.
+- **Package Inspector.** Reads installer metadata and Bill of Materials (`Bom`) files without running scripts or extracting payloads. Components with unreadable, non-regular, or oversized `Bom` files (over 64 MiB) display an unavailable file list instead of payload paths.
+- **Plist Viewer.** Property lists cannot store JSON `null` values. JSON inputs containing `null` remain viewable and exportable as JSON, while XML and Binary Plist export is disabled so values are not dropped.
+- **Local Network & DNS.** DNS resolver and proxy inspection runs locally. Bonjour discovery runs only when you click **Scan Local Network** and requires macOS Local Network permission.
+- **App Inspector.** Architecture, code signature, and entitlement inspection runs offline. Gatekeeper assessment runs only when you click **Check Gatekeeper**, which may contact Apple's notarization and revocation services through `spctl`.

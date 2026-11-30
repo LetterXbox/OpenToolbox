@@ -22,10 +22,12 @@ Open-source, pure native macOS (Swift / SwiftUI, macOS 15+) utility suite with o
 ## Building and testing
 
 - The app builds only on macOS with Xcode 26 or later (Swift 6, macOS 26 SDK). APIs newer than macOS 15 stay behind `#available`, and frameworks newer than macOS 15 are weakly linked (`scripts/package-app.sh` checks this). Use `swift build` and `swift test`; package releases with `scripts/package-app.sh` and follow `docs/RELEASING.md`.
+- Iterate with `swift test --filter <Test>` and run the full `swift test` before handoff. For user-visible UI changes, walk the real flow once in the built app (layout, hierarchy, ergonomics; primary agent only—subagents do not launch the app) and verify entry points, localization (`L`/`coreLocalized`), reverse/reset states, and engine install/removal paths.
 - Unit tests never use the network or the real Application Support folder.
 
 ## Public repository
 
 - The repository is public. Plans and roadmap are kept outside the repository.
+- PR bodies: state the problem in 1–2 sentences, how it was fixed, and what was tested on which platform. Upload UI screenshots or videos to GitHub; never commit PR-only assets.
 - Before every release, follow `docs/RELEASING.md`: have **Gemini 4 Neon** update `README.md` (feature list and install steps), `docs/KNOWN_LIMITATIONS.md`, and the GitHub release notes (**New features** and **Bug fixes** only). Record what was tested, and on which platform, in the release PR body.
 - Keep machine-specific paths, hostnames, IP addresses and local tool configuration out of tracked files, PR bodies and release notes.

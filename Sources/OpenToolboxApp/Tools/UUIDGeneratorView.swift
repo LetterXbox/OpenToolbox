@@ -61,22 +61,26 @@ struct UUIDGeneratorView: View {
         let trimmed = inspectInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             if let info = UUIDTools.inspect(trimmed) {
-                var rows: [(String, String?)] = [
-                    (L("Version"), info.isNil ? L("Nil UUID") : info.isMax ? L("Max UUID") : String(info.version)),
-                    (L("Variant"), info.variant.localizedName),
-                ]
-                if let timestamp = info.timestamp {
-                    rows.append((
-                        L("Created"),
-                        timestamp.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
-                    ))
-                }
-                MetricsGrid(rows: rows)
+                MetricsGrid(rows: inspectionRows(for: info))
                     .surfaceCard()
             } else {
                 ErrorMessage(text: L("Not a valid UUID."))
             }
         }
+    }
+
+    private func inspectionRows(for info: UUIDInfo) -> [(String, String?)] {
+        var rows: [(String, String?)] = [
+            (L("Version"), info.isNil ? L("Nil UUID") : info.isMax ? L("Max UUID") : String(info.version)),
+            (L("Variant"), info.variant.localizedName),
+        ]
+        if let timestamp = info.timestamp {
+            rows.append((
+                L("Created"),
+                timestamp.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+            ))
+        }
+        return rows
     }
 
     private func generate() {

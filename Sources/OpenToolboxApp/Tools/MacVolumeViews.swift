@@ -338,18 +338,7 @@ struct QuarantineHelperView: View {
             switch row.status {
             case .present(let record)?:
                 if let record {
-                    let agent = record.agentName ?? L("Unavailable")
-                    let date = record.date?.formatted(date: .abbreviated, time: .shortened) ?? L("Unavailable")
-                    let flags = String(record.flags, radix: 16, uppercase: true)
-                    var rows: [MetricsGrid.Row] = [
-                        .init(id: 0, label: L("Agent"), value: agent),
-                        .init(id: 1, label: L("Date added"), value: date),
-                        .init(id: 2, label: L("Flags"), value: "0x" + flags, monospaced: true),
-                    ]
-                    if let eventID = record.eventID {
-                        rows.append(.init(id: 3, label: L("Event ID"), value: eventID, copyValue: eventID, monospaced: true))
-                    }
-                    MetricsGrid(items: rows)
+                    MetricsGrid(items: quarantineRows(for: record))
                 } else {
                     Text(L("The quarantine attribute has an unrecognized format.")).foregroundStyle(.secondary)
                 }
@@ -358,6 +347,21 @@ struct QuarantineHelperView: View {
             }
         }
         .surfaceCard()
+    }
+
+    private func quarantineRows(for record: QuarantineRecord) -> [MetricsGrid.Row] {
+        let agent = record.agentName ?? L("Unavailable")
+        let date = record.date?.formatted(date: .abbreviated, time: .shortened) ?? L("Unavailable")
+        let flags = String(record.flags, radix: 16, uppercase: true)
+        var rows: [MetricsGrid.Row] = [
+            .init(id: 0, label: L("Agent"), value: agent),
+            .init(id: 1, label: L("Date added"), value: date),
+            .init(id: 2, label: L("Flags"), value: "0x" + flags, monospaced: true),
+        ]
+        if let eventID = record.eventID {
+            rows.append(.init(id: 3, label: L("Event ID"), value: eventID, copyValue: eventID, monospaced: true))
+        }
+        return rows
     }
 
     private func inspect(_ urls: [URL]) {

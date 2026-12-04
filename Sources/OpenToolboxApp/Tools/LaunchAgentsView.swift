@@ -128,7 +128,7 @@ struct LaunchAgentsView: View {
                                 } else if entry.isEffectivelyDisabled {
                                     Badge(text: L("Disabled"), tint: .orange)
                                 } else {
-                                    Text(L("Loaded"))
+                                    Text(L("Enabled"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -182,6 +182,15 @@ struct LaunchAgentsView: View {
                         ForEach(filteredEntries) { entry in
                             TableRow(entry)
                                 .contextMenu {
+                                    Button(L("Copy Label")) {
+                                        Clipboard.copy(entry.label)
+                                    }
+                                    if let command = entry.commandSummary {
+                                        Button(L("Copy Command")) {
+                                            Clipboard.copy(command)
+                                        }
+                                    }
+                                    Divider()
                                     Button(L("Show in Finder")) {
                                         NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
                                     }

@@ -37,7 +37,7 @@ struct UUIDGeneratorView: View {
             Pane(L("Generated")) {
                 HStack {
                     Button(L("Generate"), action: generate)
-                        .keyboardShortcut(.return, modifiers: .command)
+                        .primaryRunShortcut()
                         .buttonStyle(.borderedProminent)
                     CopyButton(text: outputText)
                 }

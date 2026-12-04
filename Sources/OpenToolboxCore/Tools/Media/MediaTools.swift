@@ -124,6 +124,10 @@ public enum FrameExtractor {
 public enum AudioTrimmer {
     static let formatKeepingExtensions: Set<String> = ["wav", "wave", "aif", "aiff", "aifc", "caf"]
 
+    public static func keepsOriginalFormat(for url: URL) -> Bool {
+        formatKeepingExtensions.contains(url.pathExtension.lowercased())
+    }
+
     public static func duration(of url: URL) throws -> Double {
         let file = try open(url)
         return Double(file.length) / file.processingFormat.sampleRate
@@ -147,7 +151,7 @@ public enum AudioTrimmer {
         guard last > first else { throw MediaToolError.invalidRange }
 
         let ext = url.pathExtension.lowercased()
-        let keepsFormat = formatKeepingExtensions.contains(ext)
+        let keepsFormat = keepsOriginalFormat(for: url)
         let settings: [String: Any] =
             keepsFormat
             ? input.fileFormat.settings

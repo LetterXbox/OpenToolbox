@@ -35,6 +35,10 @@ enum UITokens {
 }
 
 extension View {
+    func primaryRunShortcut() -> some View {
+        modifier(PrimaryRunShortcutModifier())
+    }
+
     func surfaceCard(padding: CGFloat = 12, isHighlighted: Bool = false) -> some View {
         self
             .padding(padding)
@@ -151,8 +155,6 @@ struct OptionsGroup<Content: View>: View {
 
 /// Standard bottom action bar for tools with a primary run action.
 struct ToolActionBar<Leading: View>: View {
-    @Environment(\.isToolPageActive) private var isToolPageActive
-
     let isWorking: Bool
     var progress: Double? = nil
     var progressText: String? = nil
@@ -226,7 +228,7 @@ struct ToolActionBar<Leading: View>: View {
                 Button(buttonTitle, action: onRun)
                     .buttonStyle(.borderedProminent)
                     .disabled(disabled || isWorking)
-                    .keyboardShortcut(isToolPageActive ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                    .primaryRunShortcut()
             }
         }
     }
@@ -521,6 +523,14 @@ struct ErrorMessage: View {
             .font(.callout)
             .foregroundStyle(.red)
             .textSelection(.enabled)
+    }
+}
+
+private struct PrimaryRunShortcutModifier: ViewModifier {
+    @Environment(\.isToolPageActive) private var isToolPageActive
+
+    func body(content: Content) -> some View {
+        content.keyboardShortcut(isToolPageActive ? KeyboardShortcut(.return, modifiers: .command) : nil)
     }
 }
 

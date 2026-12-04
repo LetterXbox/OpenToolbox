@@ -89,7 +89,7 @@ struct MediaInfoView: View {
             rows.append((L("Size"), size.formatted(.byteCount(style: .file))))
         }
         if let bitRate = info.bitRate {
-            rows.append((L("Bitrate"), "\(bitRate / 1_000) kbps"))
+            rows.append((L("Bitrate"), L("\((bitRate / 1_000).formatted()) kbps")))
         }
         return rows
     }
@@ -97,16 +97,16 @@ struct MediaInfoView: View {
     private func streamRows(_ stream: MediaStreamInfo) -> [(String, String?)] {
         var rows: [(String, String?)] = [(L("Codec"), stream.codecName)]
         if let w = stream.width, let h = stream.height {
-            rows.append((L("Dimensions"), "\(w) × \(h)"))
+            rows.append((L("Dimensions"), L("\(w.formatted()) × \(h.formatted())")))
         }
         if let fps = stream.frameRate {
             rows.append((L("Frame rate"), fps))
         }
         if let sr = stream.sampleRate {
-            rows.append((L("Sample rate"), "\(sr) Hz"))
+            rows.append((L("Sample rate"), L("\(sr.formatted()) Hz")))
         }
         if let ch = stream.channels {
-            rows.append((L("Channels"), "\(ch)"))
+            rows.append((L("Channels"), ch.formatted()))
         }
         if let lang = stream.language {
             rows.append((L("Language"), lang))

@@ -117,7 +117,7 @@ private struct GeneralSettingsSection: View {
         } header: {
             Text(L("General"))
         } footer: {
-            Text(L("Closing the last window keeps OpenToolbox running in the menu bar."))
+            Text(L("When the menu bar icon is shown, closing the last window keeps OpenToolbox running there."))
         }
         .onAppear { loginItem.refresh() }
     }
@@ -155,7 +155,7 @@ private struct UpdateSettingsSection: View {
         } header: {
             Text(L("Updates"))
         } footer: {
-            Text(L("Checks GitHub daily without sending personal data; updates are verified by checksum and signature and install on restart or quit. Test builds are pre-releases and turning them off does not downgrade."))
+            Text(L("When automatic checks are on, OpenToolbox checks GitHub daily without sending personal data; updates are verified by checksum and signature and install on restart or quit. Test builds are pre-releases and turning them off does not downgrade."))
         }
     }
 }

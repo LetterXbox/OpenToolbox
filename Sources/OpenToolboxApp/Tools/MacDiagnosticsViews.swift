@@ -175,7 +175,7 @@ struct SleepWakeDiagnosticsView: View {
                     )
                     .foregroundStyle(.secondary)
                 } else {
-                    Table(displayedAssertions) {
+                    Table(of: PowerAssertionEntry.self) {
                         TableColumn(L("Process")) { entry in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.processName)
@@ -205,12 +205,31 @@ struct SleepWakeDiagnosticsView: View {
                         .width(min: 70, ideal: 90, max: 110)
 
                         TableColumn(L("Reason")) { entry in
-                            let summary = [entry.name, entry.details].compactMap { $0 }.joined(separator: " — ")
+                            let summary = assertionSummary(entry)
                             Text(summary.isEmpty ? "—" : summary)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                                 .help(summary)
+                        }
+                    } rows: {
+                        ForEach(displayedAssertions) { entry in
+                            TableRow(entry)
+                                .contextMenu {
+                                    let summary = assertionSummary(entry)
+                                    if !summary.isEmpty {
+                                        Button(L("Copy Reason")) { Clipboard.copy(summary) }
+                                    }
+                                    Button(L("Copy Row")) {
+                                        let parts = [
+                                            "\(entry.processName) (PID \(entry.pid))",
+                                            entry.assertionType,
+                                            entry.duration,
+                                            summary.isEmpty ? nil : summary,
+                                        ].compactMap { $0 }
+                                        Clipboard.copy(parts.joined(separator: " — "))
+                                    }
+                                }
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
@@ -262,7 +281,7 @@ struct SleepWakeDiagnosticsView: View {
                     )
                     .foregroundStyle(.secondary)
                 } else {
-                    Table(displayedEvents) {
+                    Table(of: PowerLogEvent.self) {
                         TableColumn(L("Event")) { event in
                             Badge(text: event.kind.localizedTitle, tint: tint(for: event.kind))
                         }
@@ -304,6 +323,18 @@ struct SleepWakeDiagnosticsView: View {
                                 .lineLimit(2)
                                 .help(detail)
                         }
+                    } rows: {
+                        ForEach(displayedEvents) { event in
+                            TableRow(event)
+                                .contextMenu {
+                                    let detail = event.reason ?? event.summary
+                                    Button(L("Copy Reason")) { Clipboard.copy(detail) }
+                                    Button(L("Copy Event")) {
+                                        let time = event.date?.formatted(date: .abbreviated, time: .standard) ?? event.timestamp
+                                        Clipboard.copy("\(event.kind.localizedTitle) · \(time) — \(detail)")
+                                    }
+                                }
+                        }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
                     .overlay(
@@ -313,6 +344,10 @@ struct SleepWakeDiagnosticsView: View {
                 }
             }
         }
+    }
+
+    private func assertionSummary(_ entry: PowerAssertionEntry) -> String {
+        [entry.name, entry.details].compactMap { $0 }.joined(separator: " — ")
     }
 
     private func tint(for kind: PowerEventKind) -> Color {

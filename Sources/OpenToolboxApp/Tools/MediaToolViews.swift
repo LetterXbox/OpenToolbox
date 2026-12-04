@@ -861,12 +861,13 @@ struct TrimAudioView: View {
 
     private var outputFormatLabel: String? {
         guard let url = files.first else { return nil }
+        guard AudioTrimmer.keepsOriginalFormat(for: url) else { return L("AAC (.m4a)") }
         let ext = url.pathExtension.lowercased()
         switch ext {
-        case "wav": return L("WAV (original format)")
-        case "aif", "aiff": return L("AIFF (original format)")
+        case "wav", "wave": return L("WAV (original format)")
+        case "aif", "aiff", "aifc": return L("AIFF (original format)")
         case "caf": return L("CAF (original format)")
-        default: return L("AAC (.m4a)")
+        default: return L("\(ext.uppercased()) (original format)")
         }
     }
 

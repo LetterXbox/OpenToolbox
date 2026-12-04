@@ -71,9 +71,11 @@ struct WiFiPasswordView: View {
                 }
                 Toggle(L("Hidden network"), isOn: $isHidden)
             }
-            Text(L("macOS will ask for an administrator password."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            if security != .open {
+                Text(L("macOS will ask for an administrator password."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if let message {
                 Text(message).font(.callout).foregroundStyle(.secondary)
             }

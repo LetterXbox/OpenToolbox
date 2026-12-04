@@ -34,7 +34,7 @@ struct PDFPasswordView: View {
 
             FileDropList(files: $files, allowedTypes: [.pdf], prompt: L("Drop PDFs here"))
             OptionsGroup {
-                SecureField(mode == .add ? L("Password to open") : L("Owner or open password"), text: $password)
+                SecureField(mode == .add ? L("Password to open") : L("Owner password"), text: $password)
                 if mode == .add {
                     SecureField(L("Confirm password"), text: $confirmation)
                     if !confirmation.isEmpty, password != confirmation {
@@ -55,6 +55,10 @@ struct PDFPasswordView: View {
                 )
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            } else {
+                Text(L("If the PDF has only one password, enter that one."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             FileResultsView(results: results)
         } footer: {

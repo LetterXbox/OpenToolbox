@@ -186,7 +186,7 @@ struct PasswordGeneratorView: View {
             Pane(L("Passwords")) {
                 HStack {
                     Button(L("Generate"), action: generate)
-                        .keyboardShortcut(.return, modifiers: .command)
+                        .primaryRunShortcut()
                         .buttonStyle(.borderedProminent)
                     CopyButton(text: passwords.joined(separator: "\n"), label: L("Copy All"))
                 }

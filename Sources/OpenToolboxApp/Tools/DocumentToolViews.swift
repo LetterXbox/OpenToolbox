@@ -317,6 +317,7 @@ struct ScanDocumentView: View {
     private func save() {
         let boxes = pages, output = model.outputDirectory, toolID = tool.id
         isSaving = true
+        saved = nil
         failure = nil
         Task {
             defer { isSaving = false }

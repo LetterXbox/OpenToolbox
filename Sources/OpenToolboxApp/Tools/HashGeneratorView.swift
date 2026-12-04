@@ -112,6 +112,7 @@ struct HashGeneratorView: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
+                    Button(L("Choose File…")) { isImporterPresented = true }
                 }
             } else if let fileURL {
                 HStack(spacing: 10) {

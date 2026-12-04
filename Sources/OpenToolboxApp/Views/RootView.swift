@@ -146,7 +146,7 @@ struct DetailView: View {
                     ToolHostView(tool: tool)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .environment(\.toolActivity, ToolActivity(tool: tool, window: window))
-                        .environment(\.isToolPageActive, isShown)
+                        .environment(\.isToolPageActive, isShown && !window.isCommandPaletteVisible)
                         .opacity(isShown ? 1 : 0)
                         .allowsHitTesting(isShown)
                         .disabled(!isShown)

@@ -68,7 +68,7 @@ struct TranslateView: View {
                 Spacer()
                 Button(L("Translate"), action: translate)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .primaryRunShortcut()
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTranslating)
                 if isTranslating { ProgressView().controlSize(.small) }
             }

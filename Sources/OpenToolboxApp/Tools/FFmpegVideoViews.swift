@@ -528,7 +528,7 @@ struct MergeVideosView: View {
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop two or more videos in order"))
-            Toggle(L("Re-encode mismatched clips"), isOn: $reencodeToMatch)
+            Toggle(L("Re-encode all clips to a common format"), isOn: $reencodeToMatch)
             if let failure { ErrorMessage(text: failure) }
         } footer: {
             ToolActionBar(

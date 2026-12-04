@@ -63,7 +63,7 @@ struct CompressImagesView: View {
         .reportsActivity(isProcessing)
     }
 
-    private static func byteText(_ bytes: Int64) -> String {
+    private nonisolated static func byteText(_ bytes: Int64) -> String {
         bytes.formatted(.byteCount(style: .file))
     }
 

@@ -528,9 +528,14 @@ struct ErrorMessage: View {
 
 private struct PrimaryRunShortcutModifier: ViewModifier {
     @Environment(\.isToolPageActive) private var isToolPageActive
+    @Environment(\.controlActiveState) private var controlActiveState
 
     func body(content: Content) -> some View {
-        content.keyboardShortcut(isToolPageActive ? KeyboardShortcut(.return, modifiers: .command) : nil)
+        content.keyboardShortcut(
+            isToolPageActive && controlActiveState == .key
+                ? KeyboardShortcut(.return, modifiers: .command)
+                : nil
+        )
     }
 }
 

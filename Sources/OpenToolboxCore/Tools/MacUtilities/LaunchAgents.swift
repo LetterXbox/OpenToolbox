@@ -37,6 +37,7 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
     public let runningPID: Int32?
     public let lastExitStatus: Int32?
     public let hasDuplicateLabel: Bool
+    public let isStatusVerified: Bool
     fileprivate let plistDigest: Data
     fileprivate let fileIdentity: FileIdentity?
 
@@ -70,6 +71,7 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
         runningPID: Int32?,
         lastExitStatus: Int32?,
         hasDuplicateLabel: Bool,
+        isStatusVerified: Bool = false,
         plistDigest: Data,
         fileIdentity: FileIdentity?
     ) {
@@ -87,6 +89,7 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
         self.runningPID = runningPID
         self.lastExitStatus = lastExitStatus
         self.hasDuplicateLabel = hasDuplicateLabel
+        self.isStatusVerified = isStatusVerified
         self.plistDigest = plistDigest
         self.fileIdentity = fileIdentity
     }
@@ -163,7 +166,7 @@ public enum LaunchAgents {
     @MainActor
     public static func listAll() async -> [LaunchAgentEntry] {
         let uid = getuid()
-        let disabledMap = (try? await readDisabledOverrides(uid: uid)) ?? [:]
+        let disabledMap = try? await readDisabledOverrides(uid: uid)
         let liveMap = (try? await readLaunchctlList()) ?? [:]
 
         let directories: [(LaunchAgentDomain, URL)] = [
@@ -187,8 +190,9 @@ public enum LaunchAgents {
                               data,
                               url: url,
                               domain: domain,
-                              disabledOverrides: domain == .userAgent ? disabledMap : [:],
+                              disabledOverrides: domain == .userAgent ? (disabledMap ?? [:]) : [:],
                               liveStates: domain == .userAgent ? liveMap : [:],
+                              isStatusVerified: domain == .userAgent && disabledMap != nil,
                               fileIdentity: identity
                           )
                     else { continue }
@@ -219,6 +223,7 @@ public enum LaunchAgents {
                     runningPID: entry.runningPID,
                     lastExitStatus: entry.lastExitStatus,
                     hasDuplicateLabel: true,
+                    isStatusVerified: entry.isStatusVerified,
                     plistDigest: entry.plistDigest,
                     fileIdentity: entry.fileIdentity
                 )
@@ -467,6 +472,7 @@ public enum LaunchAgents {
         domain: LaunchAgentDomain,
         disabledOverrides: [String: Bool] = [:],
         liveStates: [String: LaunchctlProcessState] = [:],
+        isStatusVerified: Bool = false,
         fileIdentity: FileIdentity? = nil
     ) -> LaunchAgentEntry? {
         guard let raw = try? PropertyListSerialization.propertyList(from: data, format: nil),
@@ -507,6 +513,7 @@ public enum LaunchAgents {
             runningPID: live?.pid,
             lastExitStatus: live?.lastExitStatus,
             hasDuplicateLabel: false,
+            isStatusVerified: isStatusVerified,
             plistDigest: Data(SHA256.hash(data: data)),
             fileIdentity: fileIdentity
         )

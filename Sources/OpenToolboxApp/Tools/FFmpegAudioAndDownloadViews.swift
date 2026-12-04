@@ -103,7 +103,8 @@ struct MediaInfoView: View {
             rows.append((L("Frame rate"), fps))
         }
         if let sr = stream.sampleRate {
-            rows.append((L("Sample rate"), L("\(sr.formatted()) Hz")))
+            let formatted = Int(sr)?.formatted() ?? sr
+            rows.append((L("Sample rate"), L("\(formatted) Hz")))
         }
         if let ch = stream.channels {
             rows.append((L("Channels"), ch.formatted()))

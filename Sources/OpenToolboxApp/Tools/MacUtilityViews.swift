@@ -215,8 +215,7 @@ struct NetworkSpeedTestView: View {
             } else if test == nil, error == nil, !wasCancelled {
                 ContentUnavailableView(
                     L("Network Speed Test"),
-                    systemImage: "speedometer",
-                    description: Text(L("Contacts Apple's test servers."))
+                    systemImage: "speedometer"
                 )
                 .frame(maxWidth: .infinity, minHeight: 200)
             }

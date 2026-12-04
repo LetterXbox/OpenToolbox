@@ -300,7 +300,7 @@ struct SleepWakeDiagnosticsView: View {
                         TableColumn(L("Power")) { event in
                             let parts = [
                                 event.powerSource?.localizedTitle,
-                                event.chargePercent.map { "\($0)%" },
+                                event.chargePercent.map { (Double($0) / 100).formatted(.percent) },
                             ].compactMap { $0 }
                             Text(parts.isEmpty ? "—" : parts.joined(separator: " · "))
                                 .font(.callout.monospacedDigit())

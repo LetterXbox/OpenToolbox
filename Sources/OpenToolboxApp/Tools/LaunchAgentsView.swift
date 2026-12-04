@@ -125,12 +125,23 @@ struct LaunchAgentsView: View {
                             HStack(spacing: 4) {
                                 if let pid = entry.runningPID {
                                     Badge(text: L("PID \(String(pid))"), tint: .green)
-                                } else if entry.isEffectivelyDisabled {
-                                    Badge(text: L("Disabled"), tint: .orange)
+                                } else if entry.isStatusVerified {
+                                    if entry.isEffectivelyDisabled {
+                                        Badge(text: L("Disabled"), tint: .orange)
+                                    } else {
+                                        Text(L("Enabled"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 } else {
-                                    Text(L("Enabled"))
+                                    Text(L("Unknown"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .help(
+                                            entry.plistDisabled
+                                                ? L("Disabled in plist; live launchctl status is unavailable.")
+                                                : L("Live launchctl status is unavailable.")
+                                        )
                                 }
                                 if entry.hasDuplicateLabel {
                                     Badge(text: L("Duplicate"), tint: .orange)

@@ -56,8 +56,8 @@ struct WiFiPasswordView: View {
     @State private var isWorking = false
 
     var body: some View {
-        ToolPage(tool: tool) {
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            OptionsGroup {
                 LabeledContent(L("Network")) {
                     HStack {
                         TextField(L("Network name"), text: $name).labelsHidden()
@@ -71,21 +71,7 @@ struct WiFiPasswordView: View {
                 }
                 Toggle(L("Hidden network"), isOn: $isHidden)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 560, maxHeight: 200)
-
-            HStack {
-                Button(L("Show Password"), action: reveal)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(name.isEmpty || isWorking || security == .open)
-                if isWorking { ProgressView().controlSize(.small) }
-                if security == .open {
-                    Button(L("Make QR Code")) { makeQR(password: "") }
-                        .disabled(name.isEmpty)
-                }
-                Spacer()
-            }
-            Text(L("macOS asks for an administrator's name and password before it shows a saved Wi-Fi password."))
+            Text(L("macOS will ask for an administrator password."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             if let message {
@@ -98,24 +84,39 @@ struct WiFiPasswordView: View {
                         Text(password).font(.title3.monospaced()).textSelection(.enabled)
                         Button(L("Copy Password")) { Clipboard.copy(password) }
                     }
+                    Spacer()
                     if let qrImage {
-                        VStack(spacing: 6) {
-                            Image(decorative: qrImage, scale: 1)
-                                .resizable()
-                                .interpolation(.none)
-                                .frame(width: 180, height: 180)
-                            Text(L("Scan with a phone's camera to join."))
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
+                        Image(decorative: qrImage, scale: 1)
+                            .resizable()
+                            .interpolation(.none)
+                            .frame(width: 180, height: 180)
+                            .padding(6)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
+                .surfaceCard(padding: 14)
             } else if let qrImage {
                 Image(decorative: qrImage, scale: 1)
                     .resizable()
                     .interpolation(.none)
                     .frame(width: 180, height: 180)
+                    .padding(6)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+                    .surfaceCard(padding: 10)
             }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: security == .open ? L("Make QR Code") : L("Show Password"),
+                disabled: name.isEmpty,
+                onRun: {
+                    if security == .open {
+                        makeQR(password: "")
+                    } else {
+                        reveal()
+                    }
+                }
+            )
         }
         .onAppear {
             if location.isAuthorized, name.isEmpty, let current = WiFiPassword.currentNetworkName() { name = current }
@@ -185,64 +186,57 @@ struct ResetPermissionsView: View {
     @State private var isTargeted = false
 
     var body: some View {
-        ToolPage(tool: tool) {
-            HStack(spacing: 12) {
-                if let app {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                        .resizable()
-                        .frame(width: 48, height: 48)
-                    VStack(alignment: .leading) {
-                        Text(app.name).font(.headline)
-                        Text(app.bundleIdentifier).font(.callout.monospaced()).foregroundStyle(.secondary)
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            DropZone(isEmpty: app == nil, isTargeted: isTargeted, minHeight: 88) {
+                HStack(spacing: 12) {
+                    if let app {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                            .resizable()
+                            .frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.name).font(.headline)
+                            Text(app.bundleIdentifier).font(.callout.monospaced()).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Image(systemName: "app.dashed").font(.title).foregroundStyle(.tertiary)
+                        Text(L("Drop an app here or choose one.")).foregroundStyle(.secondary)
                     }
-                } else {
-                    Image(systemName: "app.dashed").font(.largeTitle).foregroundStyle(.secondary)
-                    Text(L("Drop an app here or choose one.")).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Choose App…"), action: chooseApp)
                 }
-                Spacer()
-                Button(L("Choose App…"), action: chooseApp)
             }
-            .padding(12)
-            .background(
-                (isTargeted ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = urls.first else { return false }
                 select(url)
                 return true
             } isTargeted: { isTargeted = $0 }
 
-            Form {
+            OptionsGroup {
                 Picker(L("Permission"), selection: $service) {
                     ForEach(PrivacyService.services) { service in
                         Text(service.localizedTitle).tag(service)
                     }
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 560, maxHeight: 90)
 
-            HStack {
-                Button(L("Reset…")) { isConfirming = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(app == nil || isWorking)
-                if isWorking { ProgressView().controlSize(.small) }
-                Spacer()
+            if let message {
+                StatusMessage(.success, text: message)
+            }
+            if let failure {
+                ErrorMessage(text: failure)
+            }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: L("Reset…"),
+                disabled: app == nil,
+                onRun: { isConfirming = true }
+            ) {
                 Button(L("Open Privacy Settings")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-            }
-            Text(L("The app asks again the next time it needs the permission. Quit and reopen it if it's running."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            if let message {
-                Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            }
-            if let failure {
-                ErrorMessage(text: failure)
             }
         }
         .confirmationDialog(
@@ -250,7 +244,7 @@ struct ResetPermissionsView: View {
         ) {
             Button(L("Reset"), role: .destructive, action: reset)
         } message: {
-            Text(L("macOS forgets whether you allowed or denied it."))
+            Text(L("macOS forgets whether you allowed or denied it. The app asks again the next time it needs the permission. Quit and reopen it if it's running."))
         }
         .reportsActivity(isWorking)
     }

@@ -10,30 +10,27 @@ struct EngineManagerView: View {
         let engines = model.engines
         List {
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Engines are external open-source programs that some tools need. They are downloaded only when you install them, verified with SHA-256, shared by every tool that uses them, and can be removed at any time."))
-                        .foregroundStyle(.secondary)
-                    if let storeError = engines.storeErrorMessage {
-                        Text(storeError)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                    HStack {
-                        Text(L("Using \(engines.totalDiskUsage.formatted(.byteCount(style: .file))) on disk"))
-                            .font(.callout)
-                        Spacer()
-                        if let root = engines.rootDirectory {
-                            Button(L("Show in Finder")) {
-                                try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                                NSWorkspace.shared.activateFileViewerSelecting([root])
-                            }
+                if let storeError = engines.storeErrorMessage {
+                    ErrorMessage(text: storeError)
+                }
+                HStack {
+                    Text(L("Using \(engines.totalDiskUsage.formatted(.byteCount(style: .file))) on disk"))
+                        .font(.callout)
+                        .monospacedDigit()
+                    Spacer()
+                    if let root = engines.rootDirectory {
+                        Button(L("Show in Finder")) {
+                            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                            NSWorkspace.shared.activateFileViewerSelecting([root])
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
+            } footer: {
+                Text(L("Downloaded on demand, verified with SHA-256, shared across tools, removable any time."))
             }
 
-            Section(L("Available engines")) {
+            Section {
                 ForEach(engines.manifests) { manifest in
                     EngineRow(manifest: manifest)
                 }
@@ -77,31 +74,37 @@ private struct EngineRow: View {
     var body: some View {
         let engines = model.engines
         let status = engines.status(of: manifest.id)
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "shippingbox.fill")
-                .font(.title2)
-                .foregroundStyle(status.isInstalled ? Color.accentColor : Color.secondary)
-                .frame(width: 30)
+        let users = ToolCatalog.tools(requiring: manifest.id)
 
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(manifest.displayName).font(.headline)
                     if let version = manifest.version {
-                        Text(version).foregroundStyle(.secondary)
+                        Text(version)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Text(manifest.localizedSummary)
                     .foregroundStyle(.secondary)
+
+                Label(manifest.license, systemImage: "doc.text")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 HStack(spacing: 12) {
-                    Label(manifest.license, systemImage: "doc.text")
                     Link(destination: manifest.homepage) {
                         Label(L("Website"), systemImage: "safari")
                     }
-                    let users = ToolCatalog.tools(requiring: manifest.id)
                     if !users.isEmpty {
-                        Label(
-                            L("Used by \(users.map(\.localizedTitle).formatted(.list(type: .and)))"),
-                            systemImage: "wrench.and.screwdriver")
+                        let usedBySummary = users.count == 1
+                            ? L("Used by \(users[0].localizedTitle)")
+                            : L("Used by \(users.count) tools")
+                        let fullList = users.map(\.localizedTitle).formatted(.list(type: .and))
+                        Label(usedBySummary, systemImage: "wrench.and.screwdriver")
+                            .help(fullList)
                     }
                 }
                 .font(.caption)
@@ -113,7 +116,7 @@ private struct EngineRow: View {
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 12)
 
             VStack(alignment: .trailing, spacing: 6) {
                 statusBadge(status)
@@ -137,7 +140,7 @@ private struct EngineRow: View {
                     L("This will also turn off \(dependentTools.map(\.localizedTitle).formatted(.list(type: .and))). You can turn them back on and download \(manifest.displayName) again later."))
             } else {
                 Text(
-                    L("This will also turn off \(dependentTools.count) tools that use \(manifest.displayName). You can turn them back on and download it again later."))
+                    L("This will also turn off \(dependentTools.count) tools that use \(manifest.displayName). You can turn them back on and download \(manifest.displayName) again later."))
             }
         }
     }

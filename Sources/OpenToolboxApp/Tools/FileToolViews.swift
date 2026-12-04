@@ -12,6 +12,7 @@ struct BatchRenameView: View {
     @State private var rules: [RenameRuleEditor] = [.init(kind: .template)]
     @State private var mode: Mode = .copy
     @State private var selectingFiles = false
+    @State private var isTargeted = false
     @State private var confirmingRename = false
     @State private var selectedFile: URL?
     @State private var preview: [RenamePlanItem] = []
@@ -112,12 +113,15 @@ struct BatchRenameView: View {
     private var filePreview: some View {
         Group {
             if files.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "arrow.down.doc").font(.title)
-                    Text(L("Drop files here"))
+                DropZone(isEmpty: true, isTargeted: isTargeted, minHeight: 100) {
+                    VStack(spacing: 8) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.title)
+                            .foregroundStyle(.tertiary)
+                        Text(L("Drop files here"))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 88)
             } else {
                 Table(preview, selection: $selectedFile) {
                     TableColumn(L("Current name")) { (item: RenamePlanItem) in
@@ -140,6 +144,11 @@ struct BatchRenameView: View {
                     }
                 }
                 .frame(height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                        .strokeBorder(isTargeted ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.65))
+                )
                 .opacity(previewRequest == request ? 1 : 0.55)
                 .overlay(alignment: .bottomTrailing) {
                     if previewRequest != request, previewError == nil {
@@ -148,13 +157,12 @@ struct BatchRenameView: View {
                 }
             }
         }
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
         .dropDestination(for: URL.self) { urls, _ in
             let fileURLs = urls.filter { $0.isFileURL }
             guard !fileURLs.isEmpty else { return false }
             addFiles(fileURLs)
             return true
-        }
+        } isTargeted: { isTargeted = $0 }
     }
 
     private var fileControls: some View {
@@ -203,11 +211,11 @@ struct BatchRenameView: View {
     private var ruleRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             if rules.isEmpty {
-                Text(L("Add a rule to change the file names."))
+                Text(L("No rules"))
                     .foregroundStyle(.secondary)
             }
             ForEach($rules) { $rule in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(rule.kind.title).fontWeight(.medium)
                         Spacer()
@@ -223,8 +231,7 @@ struct BatchRenameView: View {
                     }
                     ruleEditor($rule)
                 }
-                .padding(8)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                .surfaceCard(padding: 10)
             }
         }
     }
@@ -247,11 +254,17 @@ struct BatchRenameView: View {
     private func ruleEditor(_ rule: Binding<RenameRuleEditor>) -> some View {
         switch rule.wrappedValue.kind {
         case .template:
-            TextField(L("Name template"), text: rule.pattern)
-                .textFieldStyle(.roundedBorder)
-            Text(L("{name}, {ext}, {n}, {n:3}, {date}, {parent}. Use .{ext} to insert the original suffix explicitly."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField(L("Name template"), text: rule.pattern)
+                    .textFieldStyle(.roundedBorder)
+                Menu(L("Insert Token")) {
+                    ForEach(["{name}", "{ext}", "{n}", "{n:3}", "{date}", "{parent}"], id: \.self) { token in
+                        Button(token) { rule.pattern.wrappedValue += token }
+                    }
+                }
+                .fixedSize()
+                .help(L("{name}, {ext}, {n}, {n:3}, {date}, {parent}. Use .{ext} to insert the original suffix explicitly."))
+            }
             HStack {
                 TextField(L("Start"), value: rule.start, format: .number)
                 TextField(L("Step"), value: rule.step, format: .number)
@@ -311,11 +324,12 @@ struct BatchRenameView: View {
     private func undoSummary(_ journal: RenameUndoJournal) -> String {
         let folders = journal.folders
         let count = journal.fileCount
+        let countText = count == 1 ? L("1 file") : L("\(count) files")
         if folders.count == 1, let folder = folders.first {
             let path = (folder.path as NSString).abbreviatingWithTildeInPath
-            return L("Undo restores the last rename in this window: \(count) files in \(path).")
+            return L("Last rename: \(countText) in \(path)")
         }
-        return L("Undo restores the last rename in this window: \(count) files in \(folders.count) folders.")
+        return L("Last rename: \(countText) in \(folders.count) folders")
     }
 
     private func resultSummary(_ result: RenameResult) -> some View {
@@ -476,6 +490,7 @@ struct FindDuplicatesView: View {
 
     @State private var folders: [URL] = []
     @State private var selectingFolders = false
+    @State private var isTargeted = false
     @State private var includeHidden = false
     @State private var minimumSize: Int64 = 1
     @State private var progress = DuplicateScanProgress()
@@ -531,29 +546,50 @@ struct FindDuplicatesView: View {
     }
 
     private var folderList: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        DropZone(isEmpty: folders.isEmpty, isTargeted: isTargeted, minHeight: 88) {
             if folders.isEmpty {
-                Text(L("Choose one or more folders to scan.")).foregroundStyle(.secondary)
-            }
-            ForEach(folders, id: \.self) { folder in
-                HStack {
-                    Label(folder.path, systemImage: "folder")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(folder.path)
-                    Spacer()
-                    Button {
-                        folders.removeAll { $0 == folder }
-                    } label: {
-                        Image(systemName: "minus.circle")
+                VStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.title)
+                        .foregroundStyle(.tertiary)
+                    Text(L("Drop folders here"))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(folders, id: \.self) { folder in
+                        HStack {
+                            Label(folder.path, systemImage: "folder")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(folder.path)
+                            Spacer()
+                            Button {
+                                folders.removeAll { $0 == folder }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L("Remove Folder"))
+                            .accessibilityLabel(L("Remove Folder"))
+                            .disabled(scanTask != nil || session.isRecycling)
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("Remove Folder"))
-                    .accessibilityLabel(L("Remove Folder"))
-                    .disabled(scanTask != nil || session.isRecycling)
                 }
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard scanTask == nil, !session.isRecycling else { return false }
+            let droppedFolders = urls.filter { url in
+                guard url.isFileURL else { return false }
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+            }
+            guard !droppedFolders.isEmpty else { return false }
+            var known = Set(folders.map { $0.standardizedFileURL })
+            folders += droppedFolders.filter { known.insert($0.standardizedFileURL).inserted }
+            return true
+        } isTargeted: { isTargeted = $0 }
     }
 
     private var scanControls: some View {
@@ -655,8 +691,7 @@ struct FindDuplicatesView: View {
                 }
             }
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        .surfaceCard(padding: 10)
     }
 
     private var trashReport: some View {

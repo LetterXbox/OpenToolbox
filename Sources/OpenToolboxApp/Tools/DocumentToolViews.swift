@@ -55,8 +55,8 @@ struct PDFFormsView: View {
             if let failure { ErrorMessage(text: failure) }
             if let saved {
                 HStack {
-                    Label(L("Saved \(saved.lastPathComponent)"), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                    StatusMessage(.success, text: L("Saved \(saved.lastPathComponent)"))
+                    Spacer()
                     Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
                 }
             }
@@ -225,13 +225,6 @@ struct ScanDocumentView: View {
                 ScannerPane(scanner: selected) { url in addScan(url) }
                     .frame(minHeight: 260)
             }
-            Text(
-                L(
-                    "To scan with an iPhone or iPad, click below, then choose File → Import from iPhone or iPad → Scan Documents."
-                )
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
 
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
@@ -251,32 +244,31 @@ struct ScanDocumentView: View {
                         }
                     }
                     if pages.isEmpty {
-                        Text(L("Scanned pages appear here."))
+                        Text(L("Scan, or choose File → Import from iPhone or iPad"))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 120)
                     }
                 }
-                .padding(8)
             }
             .frame(height: 160)
-            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .surfaceCard(padding: 10)
             .focusable()
             .importsItemProviders([.image, .pdf]) { providers in
                 importPages(providers)
                 return true
             }
 
-            HStack {
-                Button(L("Save \(pages.count) Pages as PDF"), action: save)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pages.isEmpty || isSaving)
-                Button(L("Clear")) { pages = [] }.disabled(pages.isEmpty)
-                Spacer()
-                if let saved {
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
-                }
-            }
             if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
+                isWorking: isSaving,
+                buttonTitle: pages.count == 1 ? L("Save 1 Page as PDF") : L("Save \(pages.count) Pages as PDF"),
+                disabled: pages.isEmpty,
+                savedURLs: saved.map { [$0] } ?? [],
+                onRun: save
+            ) {
+                Button(L("Clear")) { pages = [] }.disabled(pages.isEmpty)
+            }
         }
         .onAppear { scanners.start() }
         .onDisappear { scanners.stop() }
@@ -414,11 +406,11 @@ struct WebPageToPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             TextField(L("Web address"), text: $address, prompt: Text(verbatim: "https://example.com"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(run)
-            Form {
+            OptionsGroup {
                 Picker(L("Pages"), selection: $layout) {
                     Text(verbatim: "A4").tag(Layout.a4)
                     Text(L("US Letter")).tag(Layout.letter)
@@ -430,29 +422,22 @@ struct WebPageToPDFView: View {
                     Text(L("Phone")).tag(CGFloat(390))
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 130)
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) {
-                        task?.cancel()
-                        renderer.cancel()
-                    }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(L("Save as PDF"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(url == nil)
-                }
-                Spacer()
-                if let saved {
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
-                }
-            }
-            if let failure { ErrorMessage(text: failure) }
-            Text(L("The page is loaded without your cookies or logins and nothing is kept afterwards."))
+            Text(L("Loads without your cookies or logins."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: L("Save as PDF"),
+                disabled: url == nil,
+                savedURLs: saved.map { [$0] } ?? [],
+                onRun: run,
+                onStop: {
+                    task?.cancel()
+                    renderer.cancel()
+                }
+            )
         }
         .onDisappear {
             task?.cancel()

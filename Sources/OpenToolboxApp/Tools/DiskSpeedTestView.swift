@@ -77,12 +77,25 @@ struct DiskSpeedTestView: View {
     @State private var session = DiskSpeedSession()
 
     var body: some View {
-        ToolPage(tool: tool) {
-            Form {
-                Picker(L("Volume"), selection: $volume) {
-                    Text(L("Choose a volume")).tag(SpeedTestVolume?.none)
-                    ForEach(volumes) { volume in
-                        Text(label(for: volume)).tag(Optional(volume))
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            OptionsGroup {
+                LabeledContent(L("Volume")) {
+                    HStack(spacing: 8) {
+                        Picker(L("Volume"), selection: $volume) {
+                            Text(L("Choose a volume")).tag(SpeedTestVolume?.none)
+                            ForEach(volumes) { volume in
+                                Text(label(for: volume)).tag(Optional(volume))
+                            }
+                        }
+                        .labelsHidden()
+                        Button {
+                            refresh()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L("Refresh Volumes"))
+                        .accessibilityLabel(L("Refresh Volumes"))
                     }
                 }
                 Picker(L("Test file size"), selection: $size) {
@@ -90,32 +103,13 @@ struct DiskSpeedTestView: View {
                         Text(verbatim: size.title).tag(size)
                     }
                 }
-                Text(L("Writes one test file, then reads it back, bypassing the disk cache. The file is removed as soon as the test ends."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
-            .formStyle(.grouped)
-            .frame(maxHeight: 220)
             .disabled(session.isRunning)
 
-            HStack {
-                Button(L("Start Test")) {
-                    if let volume { session.start(on: volume, bytes: size.rawValue) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(session.isRunning || volume == nil || volume?.isReadOnly == true)
-                if session.isRunning {
-                    Button(L("Cancel")) { session.cancel() }
-                }
-                Button(L("Refresh Volumes"), systemImage: "arrow.clockwise") { refresh() }
-                    .disabled(session.isRunning)
-            }
+            Text(L("Writes a temporary file and deletes it when done."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
 
-            if let phase = session.phase {
-                ProgressView(value: session.fraction) {
-                    Text(phase == .writing ? L("Writing…") : L("Reading…"))
-                }
-            }
             if let error = session.error {
                 ErrorMessage(text: error)
             } else if session.wasCancelled {
@@ -123,13 +117,26 @@ struct DiskSpeedTestView: View {
             }
             if let result = session.result {
                 Pane(L("Results")) {
-                    MacUtilityMetrics(rows: [
+                    MetricsGrid(rows: [
                         (L("Sequential write"), speed(result.writeBytesPerSecond)),
                         (L("Sequential read"), speed(result.readBytesPerSecond)),
                         (L("Amount tested"), ByteCountFormatter.string(fromByteCount: result.bytes, countStyle: .binary)),
                     ])
+                    .surfaceCard(padding: 14)
                 }
             }
+        } footer: {
+            ToolActionBar(
+                isWorking: session.isRunning,
+                progress: session.phase != nil ? session.fraction : nil,
+                progressText: session.phase.map { $0 == .writing ? L("Writing…") : L("Reading…") },
+                buttonTitle: L("Start Test"),
+                disabled: volume == nil || volume?.isReadOnly == true,
+                onRun: {
+                    if let volume { session.start(on: volume, bytes: size.rawValue) }
+                },
+                onStop: { session.cancel() }
+            )
         }
         .onAppear { if volumes.isEmpty { refresh(choosingDefault: true) } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in

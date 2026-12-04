@@ -38,9 +38,9 @@ struct ImageConvertView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.image])
-            Form {
+            OptionsGroup {
                 Picker(L("Format"), selection: $format) {
                     Text(L("Same as original")).tag(ImageFormat?.none)
                     ForEach(ImageFormat.writable) { format in
@@ -88,20 +88,14 @@ struct ImageConvertView: View {
                 Toggle(L("Flip horizontally"), isOn: $flip)
                 MetadataPicker(selection: $metadata)
             }
-            .formStyle(.grouped)
-            .frame(maxHeight: 360)
-
-            HStack {
-                Button(L("Convert \(files.count) Images"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: files.count == 1 ? L("Convert 1 Image") : L("Convert \(files.count) Images"),
+                disabled: files.isEmpty,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }
@@ -141,7 +135,7 @@ struct StripMetadataView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.image])
             if let first = files.first {
                 let rows = ImageProcessor.metadataSummary(ImageProcessor.properties(of: first))
@@ -149,14 +143,8 @@ struct StripMetadataView: View {
                     if rows.isEmpty {
                         Text(L("No camera or location metadata found.")).foregroundStyle(.secondary)
                     } else {
-                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                            ForEach(rows, id: \.label) { row in
-                                GridRow {
-                                    Text(row.label).foregroundStyle(.secondary)
-                                    Text(row.value)
-                                }
-                            }
-                        }
+                        MetricsGrid(rows: rows.map { ($0.label, $0.value) })
+                            .surfaceCard()
                     }
                 }
             }
@@ -166,17 +154,14 @@ struct StripMetadataView: View {
             }
             .pickerStyle(.segmented)
             .fixedSize()
-            HStack {
-                Button(L("Save Clean Copies"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-            }
-            Text(L("Images are re-encoded without the selected metadata. Originals are not changed."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: L("Save Clean Copies"),
+                disabled: files.isEmpty,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }
@@ -205,23 +190,20 @@ struct RemoveBackgroundView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.image])
-            HStack {
-                Button(L("Remove Backgrounds"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("Runs on-device with Apple Vision. Saved as PNG with transparency."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             if let preview {
                 ImagePreview(image: preview.cgImage)
                     .frame(maxHeight: 320)
             }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: L("Remove Backgrounds"),
+                disabled: files.isEmpty,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }
@@ -264,7 +246,7 @@ struct BlurFacesView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.image])
             HStack(spacing: 16) {
                 Picker(L("Style"), selection: $style) {
@@ -280,26 +262,29 @@ struct BlurFacesView: View {
                 }
                 Spacer()
             }
-            HStack {
-                Button(L("Preview First Image"), action: makePreview)
-                    .disabled(files.isEmpty || isProcessing || isPreviewing)
-                Button(L("Blur Faces in \(files.count) Images"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || isProcessing)
-                if isProcessing || isPreviewing { ProgressView().controlSize(.small) }
-                Spacer()
-                if let faceCount {
-                    Text(L("\(faceCount) faces found")).foregroundStyle(.secondary)
-                }
-            }
             if let errorText { ErrorMessage(text: errorText) }
             if let preview {
                 ImagePreview(image: preview.cgImage).frame(maxHeight: 320)
             }
-            Text(L("Faces are detected on this Mac. Check the preview: detection can miss small or turned-away faces."))
+            Text(L("Detection can miss small or turned-away faces. Check the preview."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing || isPreviewing,
+                buttonTitle: files.count == 1 ? L("Blur Faces in 1 Image") : L("Blur Faces in \(files.count) Images"),
+                disabled: files.isEmpty,
+                onRun: run
+            ) {
+                Button(L("Preview First Image"), action: makePreview)
+                    .disabled(files.isEmpty || isProcessing || isPreviewing)
+                if let faceCount {
+                    Text(faceCount == 1 ? L("1 face found") : L("\(faceCount) faces found"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         // A preview always describes the current first file and settings, or nothing.
         .onChange(of: style) {
@@ -405,7 +390,7 @@ struct OCRView: View {
                 CopyButton(text: text)
             }
             if let errorText { ErrorMessage(text: errorText) }
-            CodeOutput(text: text, placeholder: L("Recognized text appears here. Everything runs on this Mac."))
+            CodeOutput(text: text, placeholder: L("Recognized text"))
         }
         .reportsActivity(isProcessing)
     }

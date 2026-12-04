@@ -41,9 +41,9 @@ struct CompressVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            OptionsGroup {
                 Picker(L("Quality"), selection: $quality) {
                     Text(L("High quality")).tag(VideoCompressionQuality.high)
                     Text(L("Balanced")).tag(VideoCompressionQuality.balanced)
@@ -60,18 +60,16 @@ struct CompressVideoView: View {
                     Text(verbatim: "480p").tag(VideoResolutionPreset.p480)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 170)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Compress \(files.count) Videos"),
+                buttonTitle: files.count == 1 ? L("Compress 1 Video") : L("Compress \(files.count) Videos"),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -132,9 +130,9 @@ struct ConvertVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            OptionsGroup {
                 Picker(L("Format"), selection: $format) {
                     ForEach(VideoContainerFormat.allCases) { item in
                         Text(verbatim: item.fileExtension.uppercased()).tag(item)
@@ -146,18 +144,16 @@ struct ConvertVideoView: View {
                     Text(L("Smallest file")).tag(VideoCompressionQuality.small)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 130)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Convert \(files.count) Videos"),
+                buttonTitle: files.count == 1 ? L("Convert 1 Video") : L("Convert \(files.count) Videos"),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -218,9 +214,9 @@ struct ResizeVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            OptionsGroup {
                 Picker(L("Resolution"), selection: $preset) {
                     Text(verbatim: "4K (2160p)").tag(VideoResolutionPreset.p2160)
                     Text(verbatim: "1080p").tag(VideoResolutionPreset.p1080)
@@ -234,18 +230,16 @@ struct ResizeVideoView: View {
                     TextField(L("Height (0 = auto)"), value: $customHeight, format: .number)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: preset == .original ? 170 : 80)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Resize \(files.count) Videos"),
+                buttonTitle: files.count == 1 ? L("Resize 1 Video") : L("Resize \(files.count) Videos"),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -314,9 +308,9 @@ struct CropRotateVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            OptionsGroup {
                 Picker(L("Crop"), selection: $aspect) {
                     Text(L("None")).tag(VideoCropAspect.none)
                     Text(verbatim: "16:9").tag(VideoCropAspect.ratio16x9)
@@ -342,18 +336,16 @@ struct CropRotateVideoView: View {
                 Toggle(L("Flip horizontally"), isOn: $flipHorizontal)
                 Toggle(L("Flip vertically"), isOn: $flipVertical)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: aspect == .custom ? 250 : 210)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Apply to \(files.count) Videos"),
+                buttonTitle: files.count == 1 ? L("Apply to 1 Video") : L("Apply to \(files.count) Videos"),
                 disabled: files.isEmpty || (aspect == .none && rotation == .none && !flipHorizontal && !flipVertical),
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -423,29 +415,27 @@ struct TrimVideoView: View {
     @State private var probeGeneration = 0
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video"))
+            OptionsGroup {
                 if let duration {
                     LabeledContent(L("Length"), value: MediaTime.format(duration))
                 }
                 TextField(L("Start"), text: $startText, prompt: Text(verbatim: "0:00"))
                 TextField(L("End"), text: $endText, prompt: Text(verbatim: "0:10"))
-                Toggle(L("Frame-accurate re-encode (slower, exact cut)"), isOn: $accurateReencode)
+                Toggle(L("Frame-accurate (slower)"), isOn: $accurateReencode)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 190)
-
-            actionBar(
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Trim Video"),
                 disabled: files.isEmpty || MediaTime.parse(startText) == nil || MediaTime.parse(endText) == nil,
-                saved: saved,
+                savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            if let failure { ErrorMessage(text: failure) }
         }
         .onChange(of: files) { loadDuration() }
         .onDisappear {
@@ -528,24 +518,20 @@ struct MergeVideosView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop two or more videos in order"))
-            Form {
-                Toggle(L("Re-encode to match resolution and audio (for clips with different formats)"), isOn: $reencodeToMatch)
-            }
-            .formStyle(.grouped)
-            .frame(maxWidth: 520, maxHeight: 80)
-
-            actionBar(
+            Toggle(L("Re-encode mismatched clips"), isOn: $reencodeToMatch)
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Merge \(files.count) Videos"),
                 disabled: files.count < 2,
-                saved: saved,
+                savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            if let failure { ErrorMessage(text: failure) }
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -591,17 +577,17 @@ struct MuteVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos to mute"))
-            actionBar(
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
-                progress: nil,
-                buttonTitle: L("Mute \(files.count) Videos"),
+                buttonTitle: files.count == 1 ? L("Mute 1 Video") : L("Mute \(files.count) Videos"),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -647,33 +633,27 @@ struct ReplaceAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Video")).font(.headline)
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            HStack(alignment: .top, spacing: 14) {
+                Pane(L("Video")) {
                     FileDropList(files: $videos, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop video"))
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("New audio")).font(.headline)
+                Pane(L("New audio")) {
                     FileDropList(files: $audios, allowedTypes: audioTypes, allowsMultiple: false, prompt: L("Drop audio"))
                 }
             }
-            Form {
-                Toggle(L("Loop audio if it is shorter than the video"), isOn: $loopAudioToFit)
-            }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 80)
-
-            actionBar(
+            Toggle(L("Loop shorter audio"), isOn: $loopAudioToFit)
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Replace Audio"),
                 disabled: videos.isEmpty || audios.isEmpty,
-                saved: saved,
+                savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            if let failure { ErrorMessage(text: failure) }
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -729,9 +709,9 @@ struct ChangeVideoSpeedView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes)
+            OptionsGroup {
                 LabeledContent(L("Speed")) {
                     HStack {
                         Slider(value: $speed, in: 0.25...4.0, step: 0.25)
@@ -742,10 +722,9 @@ struct ChangeVideoSpeedView: View {
                 }
                 Toggle(L("Mute audio"), isOn: $muteAudio)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 130)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Change Speed"),
@@ -753,7 +732,6 @@ struct ChangeVideoSpeedView: View {
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -816,27 +794,25 @@ struct VideoToGIFView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video"))
+            OptionsGroup {
                 Stepper(L("Frame rate: \(fps) fps"), value: $fps, in: 1...30)
                 TextField(L("Width (px)"), value: $width, format: .number)
-                TextField(L("Start time (optional)"), text: $startText, prompt: Text(verbatim: "0:00"))
-                TextField(L("End time (optional)"), text: $endText, prompt: Text(verbatim: "0:05"))
+                TextField(L("Start"), text: $startText, prompt: Text(verbatim: "0:00"))
+                TextField(L("End"), text: $endText, prompt: Text(verbatim: "0:05"))
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 200)
-
-            actionBar(
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Create GIF"),
                 disabled: files.isEmpty,
-                saved: saved,
+                savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            if let failure { ErrorMessage(text: failure) }
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -898,14 +874,12 @@ struct BurnSubtitlesView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Video")).font(.headline)
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+            HStack(alignment: .top, spacing: 14) {
+                Pane(L("Video")) {
                     FileDropList(files: $videos, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop video"))
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Subtitles")).font(.headline)
+                Pane(L("Subtitles")) {
                     FileDropList(
                         files: $subtitles,
                         allowedTypes: subtitleTypes,
@@ -914,17 +888,17 @@ struct BurnSubtitlesView: View {
                     )
                 }
             }
-
-            actionBar(
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Burn In Subtitles"),
                 disabled: videos.isEmpty || subtitles.isEmpty,
-                saved: saved,
+                savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            if let failure { ErrorMessage(text: failure) }
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -962,43 +936,6 @@ struct BurnSubtitlesView: View {
             } catch {
                 failure = error.localizedDescription
             }
-        }
-    }
-}
-
-@MainActor
-@ViewBuilder
-func actionBar(
-    isWorking: Bool,
-    progress: Double?,
-    buttonTitle: String,
-    disabled: Bool,
-    saved: URL? = nil,
-    onRun: @escaping () -> Void,
-    onStop: @escaping () -> Void
-) -> some View {
-    HStack(spacing: 12) {
-        if isWorking {
-            Button(L("Stop"), action: onStop)
-            if let progress, progress > 0 {
-                ProgressView(value: progress)
-                    .frame(width: 180)
-                Text(progress.formatted(.percent.precision(.fractionLength(0))))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        } else {
-            Button(buttonTitle, action: onRun)
-                .buttonStyle(.borderedProminent)
-                .disabled(disabled)
-        }
-        Spacer()
-        if let saved, !isWorking {
-            Label(L("Saved \(saved.lastPathComponent)"), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
         }
     }
 }

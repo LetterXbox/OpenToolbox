@@ -26,7 +26,7 @@ struct PDFOrganizeView: View {
 
     var body: some View {
         let pageCount = self.pageCount
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             Picker(L("Action"), selection: $mode) {
                 Text(L("Merge")).tag(Mode.merge)
                 Text(L("Extract Pages")).tag(Mode.extract)
@@ -41,54 +41,48 @@ struct PDFOrganizeView: View {
             FileDropList(
                 files: $files, allowedTypes: [.pdf], allowsMultiple: mode == .merge,
                 prompt: mode == .merge ? L("Drop PDFs to merge, in order") : L("Drop a PDF"))
-            if mode == .merge, files.count > 1 {
-                Text(L("Drag rows to change the order."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
 
             if let pageCount {
-                Text(L("\(pageCount) pages")).foregroundStyle(.secondary)
+                Text(pageCount == 1 ? L("1 page") : L("\(pageCount) pages"))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
 
             switch mode {
             case .merge:
                 EmptyView()
             case .extract, .delete:
-                TextField(L("Pages, for example 1-3, 5, 8-"), text: $pageRange)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
-            case .split:
-                Stepper(value: $pagesPerFile, in: 1...500) {
-                    Text(L("\(pagesPerFile) pages per file"))
+                OptionsGroup {
+                    TextField(L("Pages"), text: $pageRange, prompt: Text(verbatim: "1-3, 5, 8-"))
                 }
-                .fixedSize()
+            case .split:
+                OptionsGroup {
+                    Stepper(value: $pagesPerFile, in: 1...500) {
+                        Text(pagesPerFile == 1 ? L("1 page per file") : L("\(pagesPerFile) pages per file"))
+                    }
+                }
             case .rotate:
-                HStack {
-                    TextField(L("Pages (empty = all)"), text: $pageRange)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 260)
+                OptionsGroup {
+                    TextField(L("Pages"), text: $pageRange, prompt: Text(L("All")))
                     Picker(L("Angle"), selection: $degrees) {
                         Text(L("90° clockwise")).tag(90)
                         Text(L("180°")).tag(180)
                         Text(L("90° counterclockwise")).tag(270)
                     }
-                    .fixedSize()
                 }
             }
 
             if let url = files.first, mode != .merge {
                 PDFThumbnailStrip(url: url)
             }
-
-            HStack {
-                Button(actionTitle, action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || (mode == .merge && files.count < 2) || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: actionTitle,
+                disabled: files.isEmpty || (mode == .merge && files.count < 2),
+                onRun: run
+            )
         }
         .onChange(of: mode) {
             results = []
@@ -215,7 +209,7 @@ struct ImagesPDFView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             Picker(L("Direction"), selection: $mode) {
                 Text(L("Images → PDF")).tag(Mode.imagesToPDF)
                 Text(L("PDF → Images")).tag(Mode.pdfToImages)
@@ -227,41 +221,37 @@ struct ImagesPDFView: View {
             switch mode {
             case .imagesToPDF:
                 FileDropList(files: $images, allowedTypes: [.image], prompt: L("Drop images, one per page"))
-                Picker(L("Page size"), selection: $pageSize) {
-                    Text(L("Match each image")).tag(PDFPageSize.fitImage)
-                    Text(verbatim: "A4").tag(PDFPageSize.a4)
-                    Text(L("US Letter")).tag(PDFPageSize.letter)
+                OptionsGroup {
+                    Picker(L("Page size"), selection: $pageSize) {
+                        Text(L("Match each image")).tag(PDFPageSize.fitImage)
+                        Text(verbatim: "A4").tag(PDFPageSize.a4)
+                        Text(L("US Letter")).tag(PDFPageSize.letter)
+                    }
                 }
-                .fixedSize()
             case .pdfToImages:
                 FileDropList(files: $pdfs, allowedTypes: [.pdf], allowsMultiple: false, prompt: L("Drop a PDF"))
-                HStack(spacing: 16) {
+                OptionsGroup {
                     Picker(L("Format"), selection: $format) {
                         ForEach(ImageFormat.writable.filter { $0 != .gif && $0 != .bmp }) { format in
                             Text(verbatim: format.displayName).tag(format)
                         }
                     }
-                    .fixedSize()
                     Picker(L("Resolution"), selection: $dpi) {
                         Text(verbatim: "72 dpi").tag(72)
                         Text(verbatim: "150 dpi").tag(150)
                         Text(verbatim: "300 dpi").tag(300)
                     }
-                    .fixedSize()
-                    TextField(L("Pages (empty = all)"), text: $pageRange)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 200)
+                    TextField(L("Pages"), text: $pageRange, prompt: Text(L("All")))
                 }
             }
-
-            HStack {
-                Button(mode == .imagesToPDF ? L("Create PDF") : L("Export Pages"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled((mode == .imagesToPDF ? images.isEmpty : pdfs.isEmpty) || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: mode == .imagesToPDF ? L("Create PDF") : L("Export Pages"),
+                disabled: mode == .imagesToPDF ? images.isEmpty : pdfs.isEmpty,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }

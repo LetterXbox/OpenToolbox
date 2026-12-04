@@ -1,3 +1,4 @@
+import AppKit
 import OpenToolboxCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -13,6 +14,7 @@ struct HashGeneratorView: View {
     @State private var fileError: String?
     @State private var isHashingFile = false
     @State private var isImporterPresented = false
+    @State private var isTargeted = false
     @State private var uppercase = false
     @State private var expected = ""
 
@@ -99,36 +101,54 @@ struct HashGeneratorView: View {
     }
 
     private var fileDropZone: some View {
-        VStack(spacing: 8) {
+        DropZone(isEmpty: fileURL == nil && !isHashingFile, isTargeted: isTargeted, minHeight: 120) {
             if isHashingFile {
-                ProgressView()
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    if let fileURL {
+                        Text(fileURL.lastPathComponent)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                }
             } else if let fileURL {
-                Label(fileURL.lastPathComponent, systemImage: "doc")
-                    .font(.headline)
+                HStack(spacing: 10) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: fileURL.path))
+                        .resizable()
+                        .frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(fileURL.lastPathComponent)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let fileError {
+                            ErrorMessage(text: fileError)
+                        }
+                    }
+                    Spacer()
+                    Button(L("Choose File…")) { isImporterPresented = true }
+                }
             } else {
-                Image(systemName: "arrow.down.doc")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text(L("Drop a file here"))
-                    .foregroundStyle(.secondary)
-            }
-            Button(L("Choose File…")) { isImporterPresented = true }
-            if let fileError {
-                ErrorMessage(text: fileError)
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.title)
+                        .foregroundStyle(.tertiary)
+                    Text(L("Drop a file here"))
+                        .foregroundStyle(.secondary)
+                    Button(L("Choose File…")) { isImporterPresented = true }
+                    if let fileError {
+                        ErrorMessage(text: fileError)
+                    }
+                }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 140)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                .foregroundStyle(.secondary)
-        )
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: \.isFileURL) else { return false }
             hashFile(url)
             return true
-        }
+        } isTargeted: { isTargeted = $0 }
     }
 
     private func matchColor(_ value: String) -> Color {

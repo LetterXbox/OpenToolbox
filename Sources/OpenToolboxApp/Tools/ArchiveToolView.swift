@@ -30,12 +30,13 @@ struct ArchiveToolView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             Picker(L("Action"), selection: $mode) {
                 Text(L("Extract")).tag(Mode.extract)
                 Text(L("Compress")).tag(Mode.compress)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .frame(maxWidth: 260)
             .onChange(of: mode) {
                 files = []
@@ -50,18 +51,16 @@ struct ArchiveToolView: View {
                     allowedTypes: archiveTypes,
                     prompt: L("Drop ZIP, 7z, RAR, or TAR archives here")
                 )
-                Form {
+                OptionsGroup {
                     SecureField(L("Password (if encrypted)"), text: $password)
                 }
-                .formStyle(.grouped)
-                .frame(maxWidth: 480, maxHeight: 80)
             } else {
                 FileDropList(
                     files: $files,
                     allowedTypes: [.item, .folder],
-                    prompt: L("Drop files or folders to archive")
+                    prompt: L("Drop files or folders")
                 )
-                Form {
+                OptionsGroup {
                     TextField(L("Archive name"), text: $archiveName, prompt: Text(L("Archive")))
                     Picker(L("Format"), selection: $format) {
                         Text(verbatim: "ZIP (.zip)").tag(ArchiveFormat.zip)
@@ -78,33 +77,21 @@ struct ArchiveToolView: View {
                         SecureField(L("Password (optional)"), text: $password)
                     }
                 }
-                .formStyle(.grouped)
-                .frame(maxWidth: 480, maxHeight: 200)
             }
 
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) { task?.cancel() }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(
-                        mode == .extract ? L("Extract \(files.count) Archives") : L("Create Archive"),
-                        action: run
-                    )
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty)
-                }
-                Spacer()
-                if !savedURLs.isEmpty {
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting(savedURLs) }
-                }
-            }
-
-            if let summaryMessage {
-                Label(summaryMessage, systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            }
             if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: mode == .extract
+                    ? (files.count == 1 ? L("Extract 1 Archive") : L("Extract \(files.count) Archives"))
+                    : L("Create Archive"),
+                disabled: files.isEmpty,
+                savedURLs: savedURLs,
+                savedMessage: summaryMessage,
+                onRun: run,
+                onStop: { task?.cancel() }
+            )
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)

@@ -41,7 +41,7 @@ struct Base64HexView: View {
                 }
                 return Output(
                     text: ByteEncoding.hexEncode(data, uppercase: uppercaseHex, separator: " "),
-                    note: L("The decoded bytes are not UTF-8 text, so they are shown as hexadecimal (\(data.count) bytes)."))
+                    note: L("Not UTF-8 text, shown as hex (\(data.count) bytes)"))
             }
         }
     }
@@ -95,7 +95,7 @@ struct Base64HexView: View {
                 ErrorMessage(text: error.localizedDescription)
             case .success(let value):
                 if let note = value.note {
-                    Label(note, systemImage: "info.circle").foregroundStyle(.secondary)
+                    StatusMessage(.info, text: note)
                 }
             }
         }

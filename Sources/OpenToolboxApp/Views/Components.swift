@@ -25,46 +25,269 @@ func debounce() async -> Bool {
     (try? await Task.sleep(for: .milliseconds(200))) != nil
 }
 
-/// Standard page layout for a tool: header plus content.
-struct ToolPage<Content: View>: View {
-    let tool: ToolDescriptor
-    @ViewBuilder var content: Content
+extension EnvironmentValues {
+    @Entry var isToolPageActive: Bool = true
+}
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: tool.symbolName)
-                    .font(.title2)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 34, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tool.localizedTitle).font(.title2.weight(.semibold))
-                    Text(tool.localizedSummary).foregroundStyle(.secondary)
-                }
-            }
-            content
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+enum UITokens {
+    static let cornerRadius: CGFloat = 8
+    static let pagePadding: CGFloat = 20
+    static let formMaxWidth: CGFloat = 680
+}
+
+extension View {
+    func surfaceCard(padding: CGFloat = 12, isHighlighted: Bool = false) -> some View {
+        self
+            .padding(padding)
+            .background(
+                isHighlighted
+                    ? Color.accentColor.opacity(0.10)
+                    : Color(nsColor: .controlBackgroundColor).opacity(0.6),
+                in: RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                    .strokeBorder(
+                        isHighlighted
+                            ? Color.accentColor.opacity(0.7)
+                            : Color(nsColor: .separatorColor).opacity(0.65)
+                    )
+            )
     }
 }
 
-/// A titled region with an optional trailing accessory.
+/// Standard page layout for a tool. The window title bar carries the tool's title.
+struct ToolPage<Content: View, Footer: View>: View {
+    let tool: ToolDescriptor
+    var scrollable: Bool = false
+    var maxContentWidth: CGFloat? = nil
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+
+    init(
+        tool: ToolDescriptor,
+        scrollable: Bool = false,
+        maxContentWidth: CGFloat? = nil,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.tool = tool
+        self.scrollable = scrollable
+        self.maxContentWidth = maxContentWidth
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        Group {
+            if scrollable {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        content
+                    }
+                    .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
+                    .padding(UITokens.pagePadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    content
+                }
+                .padding(UITokens.pagePadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if Footer.self != EmptyView.self {
+                VStack(spacing: 0) {
+                    Divider()
+                    footer
+                        .padding(.horizontal, UITokens.pagePadding)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(.bar)
+            }
+        }
+    }
+}
+
+extension ToolPage where Footer == EmptyView {
+    init(
+        tool: ToolDescriptor,
+        scrollable: Bool = false,
+        maxContentWidth: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            tool: tool,
+            scrollable: scrollable,
+            maxContentWidth: maxContentWidth,
+            content: content,
+            footer: { EmptyView() }
+        )
+    }
+}
+
+/// Non-scrolling macOS column form housed inside a consistent surface card.
+struct OptionsGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form {
+            content
+        }
+        .formStyle(.columns)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(padding: 14)
+    }
+}
+
+/// Standard bottom action bar for tools with a primary run action.
+struct ToolActionBar<Leading: View>: View {
+    @Environment(\.isToolPageActive) private var isToolPageActive
+
+    let isWorking: Bool
+    var progress: Double? = nil
+    var progressText: String? = nil
+    let buttonTitle: String
+    let disabled: Bool
+    var savedURLs: [URL] = []
+    var savedMessage: String? = nil
+    let onRun: () -> Void
+    var onStop: (() -> Void)? = nil
+    @ViewBuilder var leading: Leading
+
+    init(
+        isWorking: Bool,
+        progress: Double? = nil,
+        progressText: String? = nil,
+        buttonTitle: String,
+        disabled: Bool,
+        savedURLs: [URL] = [],
+        savedMessage: String? = nil,
+        onRun: @escaping () -> Void,
+        onStop: (() -> Void)? = nil,
+        @ViewBuilder leading: () -> Leading
+    ) {
+        self.isWorking = isWorking
+        self.progress = progress
+        self.progressText = progressText
+        self.buttonTitle = buttonTitle
+        self.disabled = disabled
+        self.savedURLs = savedURLs
+        self.savedMessage = savedMessage
+        self.onRun = onRun
+        self.onStop = onStop
+        self.leading = leading()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading
+
+            if isWorking {
+                if let progress, progress > 0 {
+                    ProgressView(value: progress)
+                        .frame(width: 160)
+                    Text(progress.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                if let progressText, !progressText.isEmpty {
+                    Text(progressText)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } else if !savedURLs.isEmpty {
+                let message = savedMessage ?? defaultSavedMessage
+                StatusMessage(.success, text: message)
+            }
+
+            Spacer(minLength: 12)
+
+            if !isWorking, !savedURLs.isEmpty {
+                Button(L("Show in Finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting(savedURLs)
+                }
+            }
+
+            if isWorking, let onStop {
+                Button(L("Stop"), action: onStop)
+            } else {
+                Button(buttonTitle, action: onRun)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(disabled || isWorking)
+                    .keyboardShortcut(isToolPageActive ? KeyboardShortcut(.return, modifiers: .command) : nil)
+            }
+        }
+    }
+
+    private var defaultSavedMessage: String {
+        if savedURLs.count == 1, let first = savedURLs.first {
+            return L("Saved \(first.lastPathComponent)")
+        }
+        return L("Saved \(savedURLs.count) files")
+    }
+}
+
+extension ToolActionBar where Leading == EmptyView {
+    init(
+        isWorking: Bool,
+        progress: Double? = nil,
+        progressText: String? = nil,
+        buttonTitle: String,
+        disabled: Bool,
+        savedURLs: [URL] = [],
+        savedMessage: String? = nil,
+        onRun: @escaping () -> Void,
+        onStop: (() -> Void)? = nil
+    ) {
+        self.init(
+            isWorking: isWorking,
+            progress: progress,
+            progressText: progressText,
+            buttonTitle: buttonTitle,
+            disabled: disabled,
+            savedURLs: savedURLs,
+            savedMessage: savedMessage,
+            onRun: onRun,
+            onStop: onStop,
+            leading: { EmptyView() }
+        )
+    }
+}
+
+/// A titled region with an optional item count and trailing accessory.
 struct Pane<Content: View, Accessory: View>: View {
     let title: String
+    var count: Int? = nil
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var content: Content
 
-    init(_ title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+    init(
+        _ title: String,
+        count: Int? = nil,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
+        self.count = count
         self.accessory = accessory()
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title).font(.headline)
+                if let count {
+                    Text(count.formatted())
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 accessory
             }
@@ -74,30 +297,158 @@ struct Pane<Content: View, Accessory: View>: View {
 }
 
 extension Pane where Accessory == EmptyView {
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.init(title, accessory: { EmptyView() }, content: content)
+    init(_ title: String, count: Int? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title, count: count, accessory: { EmptyView() }, content: content)
     }
 }
 
-/// Editable monospaced text area.
+/// Compact capsule reserved for semantic status.
+struct Badge: View {
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .foregroundStyle(tint)
+            .background(tint.opacity(0.12), in: Capsule())
+    }
+}
+
+/// Two-column inspector grid with right-aligned labels and selectable values.
+struct MetricsGrid: View {
+    struct Row: Identifiable {
+        let id: Int
+        let label: String
+        let value: String?
+        let copyValue: String?
+        let monospaced: Bool
+
+        init(id: Int, label: String, value: String?, copyValue: String? = nil, monospaced: Bool = false) {
+            self.id = id
+            self.label = label
+            self.value = value
+            self.copyValue = copyValue
+            self.monospaced = monospaced
+        }
+    }
+
+    let rows: [Row]
+
+    init(rows: [(String, String?)], copyable: Bool = false, monospaced: Bool = false) {
+        self.rows = rows.enumerated().map { index, pair in
+            Row(
+                id: index,
+                label: pair.0,
+                value: pair.1,
+                copyValue: copyable ? pair.1 : nil,
+                monospaced: monospaced
+            )
+        }
+    }
+
+    init(items: [Row]) {
+        self.rows = items
+    }
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.label)
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(.trailing)
+                    if row.monospaced {
+                        Text(row.value ?? L("Unavailable"))
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(row.value ?? L("Unavailable"))
+                            .monospacedDigit()
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let copyValue = row.copyValue {
+                        InlineCopyButton(text: copyValue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Consistent status feedback alongside `ErrorMessage`.
+struct StatusMessage: View {
+    enum Level {
+        case success
+        case warning
+        case info
+    }
+
+    let level: Level
+    let text: String
+
+    init(_ level: Level, text: String) {
+        self.level = level
+        self.text = text
+    }
+
+    var body: some View {
+        Label(text, systemImage: symbolName)
+            .font(.callout)
+            .foregroundStyle(tint)
+            .textSelection(.enabled)
+    }
+
+    private var symbolName: String {
+        switch level {
+        case .success: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .info: "info.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch level {
+        case .success: .green
+        case .warning: .orange
+        case .info: .secondary
+        }
+    }
+}
+
+/// Editable text area with consistent border and fill.
 struct CodeEditor: View {
     @Binding var text: String
+    var font: Font = .system(.body, design: .monospaced)
+    var isEditable: Bool = true
 
     var body: some View {
         TextEditor(text: $text)
-            .font(.system(.body, design: .monospaced))
+            .font(font)
             .autocorrectionDisabled()
             .scrollContentBackground(.hidden)
-            .padding(6)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(8)
+            .background(
+                Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                    .strokeBorder(Color(nsColor: .separatorColor))
+            )
+            .disabled(!isEditable)
     }
 }
 
-/// Read-only, selectable monospaced output.
+/// Read-only, selectable text output.
 struct CodeOutput: View {
     let text: String
     var placeholder: String = ""
+    var font: Font = .system(.body, design: .monospaced)
 
     var body: some View {
         ScrollView {
@@ -108,12 +459,18 @@ struct CodeOutput: View {
                     Text(text).textSelection(.enabled)
                 }
             }
-            .font(.system(.body, design: .monospaced))
+            .font(font)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(10)
         }
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+        .background(
+            Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                .strokeBorder(Color(nsColor: .separatorColor))
+        )
     }
 }
 
@@ -152,6 +509,7 @@ struct ErrorMessage: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
             .foregroundStyle(.red)
             .textSelection(.enabled)
     }

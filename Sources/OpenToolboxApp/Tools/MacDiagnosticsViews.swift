@@ -166,12 +166,7 @@ struct SleepWakeDiagnosticsView: View {
                 }
             }
 
-            Pane(L("Process assertions"), accessory: {
-                Badge(
-                    text: L("\(displayedAssertions.count)"),
-                    tint: displayedAssertions.contains(where: \.blocksSleep) ? .orange : .secondary
-                )
-            }) {
+            Pane(L("Process assertions"), count: displayedAssertions.count) {
                 if displayedAssertions.isEmpty {
                     Text(
                         sleepBlockersOnly
@@ -180,42 +175,49 @@ struct SleepWakeDiagnosticsView: View {
                     )
                     .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(displayedAssertions) { entry in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(entry.processName).fontWeight(.medium)
-                                        Text(L("PID \(String(entry.pid))"))
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                        Badge(
-                                            text: entry.assertionType,
-                                            tint: entry.blocksSleep ? .orange : .secondary
-                                        )
-                                        Text(entry.duration)
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if let name = entry.name {
-                                        Text(name)
-                                            .font(.callout)
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
-                                    }
-                                    if let details = entry.details {
-                                        Text(details)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                                .padding(10)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    Table(displayedAssertions) {
+                        TableColumn(L("Process")) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.processName)
+                                    .fontWeight(.medium)
+                                    .lineLimit(1)
+                                Text(L("PID \(String(entry.pid))"))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
                             }
+                            .padding(.vertical, 2)
+                        }
+                        .width(min: 120, ideal: 160)
+
+                        TableColumn(L("Type")) { entry in
+                            Badge(
+                                text: entry.assertionType,
+                                tint: entry.blocksSleep ? .orange : .secondary
+                            )
+                        }
+                        .width(min: 130, ideal: 180)
+
+                        TableColumn(L("Duration")) { entry in
+                            Text(entry.duration)
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(min: 70, ideal: 90, max: 110)
+
+                        TableColumn(L("Reason")) { entry in
+                            let summary = [entry.name, entry.details].compactMap { $0 }.joined(separator: " — ")
+                            Text(summary.isEmpty ? "—" : summary)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .help(summary)
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                    )
                 }
             }
 
@@ -251,9 +253,7 @@ struct SleepWakeDiagnosticsView: View {
         case .failed(let message):
             ErrorMessage(text: message)
         case .loaded(let allEvents):
-            Pane(L("Recent events"), accessory: {
-                Badge(text: L("\(displayedEvents.count)"), tint: .secondary)
-            }) {
+            Pane(L("Recent events"), count: displayedEvents.count) {
                 if displayedEvents.isEmpty {
                     Text(
                         allEvents.isEmpty
@@ -262,41 +262,54 @@ struct SleepWakeDiagnosticsView: View {
                     )
                     .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(displayedEvents) { event in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
-                                        Badge(text: event.kind.localizedTitle, tint: tint(for: event.kind))
-                                        if let date = event.date {
-                                            Text(date.formatted(date: .abbreviated, time: .standard))
-                                                .font(.callout.monospacedDigit())
-                                        } else {
-                                            Text(event.timestamp).font(.callout.monospacedDigit())
-                                        }
-                                        Spacer()
-                                        if let source = event.powerSource {
-                                            Text(source.localizedTitle).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        if let charge = event.chargePercent {
-                                            Text("\(charge)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        }
-                                        if let seconds = event.durationSeconds {
-                                            Text(formatDuration(seconds))
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Text(event.reason ?? event.summary)
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                                .padding(10)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    Table(displayedEvents) {
+                        TableColumn(L("Event")) { event in
+                            Badge(text: event.kind.localizedTitle, tint: tint(for: event.kind))
+                        }
+                        .width(min: 76, ideal: 92, max: 110)
+
+                        TableColumn(L("Time")) { event in
+                            if let date = event.date {
+                                Text(date.formatted(date: .abbreviated, time: .standard))
+                                    .font(.callout.monospacedDigit())
+                            } else {
+                                Text(event.timestamp).font(.callout.monospacedDigit())
                             }
                         }
+                        .width(min: 145, ideal: 170)
+
+                        TableColumn(L("Power")) { event in
+                            let parts = [
+                                event.powerSource?.localizedTitle,
+                                event.chargePercent.map { "\($0)%" },
+                            ].compactMap { $0 }
+                            Text(parts.isEmpty ? "—" : parts.joined(separator: " · "))
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(min: 80, ideal: 105, max: 130)
+
+                        TableColumn(L("Duration")) { event in
+                            Text(event.durationSeconds.map(formatDuration) ?? "—")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(min: 60, ideal: 75, max: 95)
+
+                        TableColumn(L("Reason")) { event in
+                            let detail = event.reason ?? event.summary
+                            Text(detail)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .help(detail)
+                        }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                    )
                 }
             }
         }
@@ -470,7 +483,7 @@ struct PortsAndLocksView: View {
             }
 
             if let message {
-                Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
+                StatusMessage(.success, text: message)
             }
             if let actionError {
                 ErrorMessage(text: actionError)
@@ -551,14 +564,9 @@ struct PortsAndLocksView: View {
         case .loaded(_, let report):
             let visible = filteredPorts(from: report.entries)
             if let warning = report.warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.callout)
-                    .textSelection(.enabled)
+                StatusMessage(.warning, text: warning)
             }
-            Pane(L("Ports"), accessory: {
-                Badge(text: L("\(visible.count)"), tint: report.warning != nil ? .orange : .secondary)
-            }) {
+            Pane(L("Ports"), count: visible.count) {
                 if visible.isEmpty {
                     Text(
                         report.entries.isEmpty
@@ -569,33 +577,76 @@ struct PortsAndLocksView: View {
                     )
                     .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(visible) { entry in
-                                HStack(spacing: 10) {
-                                    Text(verbatim: ":\(entry.port)")
-                                        .font(.headline.monospacedDigit())
-                                        .frame(minWidth: 68, alignment: .leading)
-                                    Badge(text: entry.networkProtocol, tint: entry.networkProtocol == "TCP" ? .blue : .purple)
-                                    if !entry.ipVersion.isEmpty {
-                                        Badge(text: entry.ipVersion, tint: .secondary)
+                    Table(of: NetworkPortEntry.self) {
+                        TableColumn(L("Port")) { entry in
+                            Text(verbatim: ":\(entry.port)")
+                                .font(.callout.monospacedDigit().weight(.medium))
+                        }
+                        .width(min: 60, ideal: 72, max: 90)
+
+                        TableColumn(L("Protocol")) { entry in
+                            HStack(spacing: 4) {
+                                Badge(text: entry.networkProtocol, tint: entry.networkProtocol == "TCP" ? .blue : .purple)
+                                if !entry.ipVersion.isEmpty {
+                                    Text(entry.ipVersion)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .width(min: 80, ideal: 96, max: 115)
+
+                        TableColumn(L("Process")) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.command)
+                                    .fontWeight(.medium)
+                                    .lineLimit(1)
+                                Text(L("PID \(String(entry.pid))"))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .width(min: 110, ideal: 150)
+
+                        TableColumn(L("Endpoint")) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.formattedEndpoint)
+                                    .font(.caption.monospaced())
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(entry.user)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        TableColumn(L("Actions")) { entry in
+                            HStack(spacing: 8) {
+                                Spacer(minLength: 0)
+                                InlineCopyButton(text: entry.formattedEndpoint)
+                                if let identity = entry.processIdentity {
+                                    Button(L("Quit")) {
+                                        pendingTermination = PendingTermination(
+                                            identity: identity,
+                                            command: entry.command
+                                        )
                                     }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(entry.command).fontWeight(.medium)
-                                            Text(L("PID \(String(entry.pid))"))
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Text("\(entry.formattedEndpoint) · \(entry.user)")
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
+                                    .controlSize(.small)
+                                    .disabled(portsState.isLoading)
+                                }
+                            }
+                        }
+                        .width(min: 86, ideal: 96, max: 110)
+                    } rows: {
+                        ForEach(visible) { entry in
+                            TableRow(entry)
+                                .contextMenu {
+                                    Button(L("Copy")) {
+                                        Clipboard.copy(entry.formattedEndpoint)
                                     }
-                                    Spacer()
-                                    InlineCopyButton(text: entry.formattedEndpoint)
                                     if let identity = entry.processIdentity {
-                                        Button(L("Quit")) {
+                                        Button(L("Quit"), role: .destructive) {
                                             pendingTermination = PendingTermination(
                                                 identity: identity,
                                                 command: entry.command
@@ -604,11 +655,13 @@ struct PortsAndLocksView: View {
                                         .disabled(portsState.isLoading)
                                     }
                                 }
-                                .padding(10)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                            }
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                    )
                 }
             }
         }
@@ -617,36 +670,33 @@ struct PortsAndLocksView: View {
     @ViewBuilder
     private var locksContent: some View {
         let targetURL = locksState.targetURL
-        HStack(spacing: 12) {
-            if let targetURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
-                    .resizable()
-                    .frame(width: 32, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(targetURL.lastPathComponent).fontWeight(.medium)
-                    Text(targetURL.path)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        DropZone(isEmpty: targetURL == nil, isTargeted: isTargeted, minHeight: 84) {
+            HStack(spacing: 12) {
+                if let targetURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(targetURL.lastPathComponent).fontWeight(.medium)
+                        Text(targetURL.path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Image(systemName: "doc.badge.gearshape").font(.title).foregroundStyle(.tertiary)
+                    Text(L("Drop a file, folder, or external volume")).foregroundStyle(.secondary)
                 }
-            } else {
-                Image(systemName: "doc.badge.gearshape").font(.title2).foregroundStyle(.secondary)
-                Text(L("Drop a file, folder, or external volume")).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(L("Choose…"), action: chooseLockTarget)
-                .disabled(locksState.isLoading)
-            if let targetURL {
-                Button(L("Refresh"), systemImage: "arrow.clockwise") { loadLocks(at: targetURL) }
+                Spacer()
+                Button(L("Choose…"), action: chooseLockTarget)
                     .disabled(locksState.isLoading)
+                if let targetURL {
+                    Button(L("Refresh"), systemImage: "arrow.clockwise") { loadLocks(at: targetURL) }
+                        .disabled(locksState.isLoading)
+                }
             }
         }
-        .padding(12)
-        .background(
-            (isTargeted ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
         .dropDestination(for: URL.self) { urls, _ in
             guard let first = urls.first, first.isFileURL else { return false }
             loadLocks(at: first)
@@ -680,49 +730,72 @@ struct PortsAndLocksView: View {
             ErrorMessage(text: failure)
         case .loaded(_, let report):
             if let warning = report.warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.callout)
-                    .textSelection(.enabled)
+                StatusMessage(.warning, text: warning)
             }
-            Pane(L("Open file handles"), accessory: {
-                Badge(
-                    text: L("\(report.entries.count)"),
-                    tint: report.warning != nil ? .orange : (report.entries.isEmpty ? .green : .orange)
-                )
-            }) {
+            Pane(L("Open file handles"), count: report.entries.count) {
                 if report.entries.isEmpty {
                     if report.warning != nil {
                         Text(L("No matching handles were reported, but the scan was incomplete."))
                             .foregroundStyle(.secondary)
                     } else {
-                        Label(
-                            L("No processes visible to your user account are holding this open."),
-                            systemImage: "checkmark.circle"
-                        )
-                        .foregroundStyle(.green)
+                        StatusMessage(.success, text: L("No processes visible to your user account are holding this open."))
                     }
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(report.entries) { entry in
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(entry.command).fontWeight(.medium)
-                                            Text(L("PID \(String(entry.pid))"))
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                            Badge(text: entry.fd, tint: .secondary)
-                                        }
-                                        Text(entry.path)
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
+                    Table(of: FileLockEntry.self) {
+                        TableColumn(L("Process")) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.command)
+                                    .fontWeight(.medium)
+                                    .lineLimit(1)
+                                Text(L("PID \(String(entry.pid))"))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .width(min: 110, ideal: 150)
+
+                        TableColumn(L("FD")) { entry in
+                            Text(entry.fd)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .width(min: 48, ideal: 64, max: 80)
+
+                        TableColumn(L("Path")) { entry in
+                            Text(entry.path)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(entry.path)
+                        }
+
+                        TableColumn(L("Action")) { entry in
+                            HStack {
+                                Spacer(minLength: 0)
+                                if let identity = entry.processIdentity {
+                                    Button(L("Quit")) {
+                                        pendingTermination = PendingTermination(
+                                            identity: identity,
+                                            command: entry.command
+                                        )
                                     }
-                                    Spacer()
+                                    .controlSize(.small)
+                                    .disabled(locksState.isLoading)
+                                }
+                            }
+                        }
+                        .width(min: 64, ideal: 72, max: 88)
+                    } rows: {
+                        ForEach(report.entries) { entry in
+                            TableRow(entry)
+                                .contextMenu {
+                                    Button(L("Copy")) {
+                                        Clipboard.copy(entry.path)
+                                    }
                                     if let identity = entry.processIdentity {
-                                        Button(L("Quit")) {
+                                        Button(L("Quit"), role: .destructive) {
                                             pendingTermination = PendingTermination(
                                                 identity: identity,
                                                 command: entry.command
@@ -731,11 +804,13 @@ struct PortsAndLocksView: View {
                                         .disabled(locksState.isLoading)
                                     }
                                 }
-                                .padding(10)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                            }
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                    )
                 }
             }
         }

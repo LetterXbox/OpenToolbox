@@ -61,16 +61,21 @@ struct ToolCatalogView: View {
         .searchable(text: $searchText, placement: .toolbar, prompt: L("Filter tools"))
         .navigationTitle(L("Tool Catalog"))
         .toolbar {
-            ToolbarItemGroup {
-                Button(isFiltering ? L("Enable Shown") : L("Enable All")) {
-                    requestEnable(disabledVisible)
-                }
-                .disabled(disabledVisible.isEmpty)
+            ToolbarItem {
+                Menu {
+                    Button(isFiltering ? L("Enable Shown") : L("Enable All")) {
+                        requestEnable(disabledVisible)
+                    }
+                    .disabled(disabledVisible.isEmpty)
 
-                Button(isFiltering ? L("Disable Shown") : L("Disable All")) {
-                    model.setEnabled(false, for: enabledVisible)
+                    Button(isFiltering ? L("Disable Shown") : L("Disable All")) {
+                        model.setEnabled(false, for: enabledVisible)
+                    }
+                    .disabled(enabledVisible.isEmpty)
+                } label: {
+                    Label(L("Manage All"), systemImage: "ellipsis.circle")
                 }
-                .disabled(enabledVisible.isEmpty)
+                .disabled(disabledVisible.isEmpty && enabledVisible.isEmpty)
             }
         }
         .overlay {
@@ -154,6 +159,17 @@ private struct ToolCatalogRow: View {
             }
             Spacer()
             footprint
+            if tool.availability == .available, model.isEnabled(tool) {
+                Button {
+                    window.open(.tool(tool.id))
+                } label: {
+                    Image(systemName: "arrow.up.right.square")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(L("Open \(tool.localizedTitle)"))
+                .accessibilityLabel(L("Open \(tool.localizedTitle)"))
+            }
             Toggle(
                 L("Enabled"),
                 isOn: Binding(
@@ -191,7 +207,7 @@ private struct ToolCatalogRow: View {
         if tool.availability == .planned {
             Badge(text: L("Planned"), tint: .secondary)
         } else if tool.isBuiltIn {
-            Badge(text: L("Built-in · 0 MB"), tint: .green)
+            EmptyView()
         } else if let fraction = model.engines.downloadProgress(for: tool) {
             let percent = min(max(Int((fraction * 100).rounded()), 0), 100)
             Badge(text: L("Downloading… \(percent)%"), tint: .blue)
@@ -223,19 +239,5 @@ private struct ToolCatalogRow: View {
                 Badge(text: L("Needs \(names)"), tint: .orange)
             }
         }
-    }
-}
-
-struct Badge: View {
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        Text(text)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.12), in: Capsule())
     }
 }

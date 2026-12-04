@@ -59,15 +59,14 @@ struct JSONFormatterView: View {
                         CopyButton(text: output)
                     }
                 } content: {
-                    CodeOutput(text: output, placeholder: L("Formatted JSON appears here."))
+                    CodeOutput(text: output, placeholder: L("Formatted JSON"))
                 }
             }
 
             if case .failure(let error)? = result {
                 ErrorMessage(text: error.localizedDescription)
             } else if result != nil {
-                Label(L("Valid JSON"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                StatusMessage(.success, text: L("Valid JSON"))
             }
         }
     }

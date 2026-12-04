@@ -14,14 +14,8 @@ struct CompressImagesView: View {
     @State private var longEdge = 2560
     @State private var metadata: ImageEditOptions.Metadata = .removeLocation
     @State private var isProcessing = false
-    @State private var results: [Row] = []
-
-    struct Row: Identifiable {
-        let id = UUID()
-        let source: URL
-        let result: ImageCompressionResult?
-        let error: String?
-    }
+    @State private var results: [FileResult] = []
+    @State private var summaryText: String?
 
     private var options: ImageCompressionOptions {
         let target: ImageCompressionOptions.Target =
@@ -35,9 +29,9 @@ struct CompressImagesView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.image], prompt: L("Drop images here"))
-            Form {
+            OptionsGroup {
                 Picker(L("Format"), selection: $target) {
                     Text(L("Keep JPEG and HEIC, others to HEIC")).tag(Target.keep)
                     Text(verbatim: "HEIC").tag(Target.heic)
@@ -57,93 +51,58 @@ struct CompressImagesView: View {
                 }
                 MetadataPicker(selection: $metadata)
             }
-            .formStyle(.grouped)
-            .frame(maxHeight: 300)
-
-            HStack {
-                Button(L("Compress \(files.count) Images"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            summary(results)
+            FileResultsView(results: results, summaryText: summaryText)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: files.count == 1 ? L("Compress 1 Image") : L("Compress \(files.count) Images"),
+                disabled: files.isEmpty,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }
 
-    @ViewBuilder
-    private func summary(_ rows: [Row]) -> some View {
-        if !rows.isEmpty {
-            let outputs = rows.compactMap { $0.result?.output }
-            let before = rows.compactMap { $0.result?.output == nil ? nil : $0.result?.originalBytes }.reduce(0, +)
-            let after = rows.compactMap { $0.result?.output == nil ? nil : $0.result?.compressedBytes }.reduce(0, +)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    if !outputs.isEmpty {
-                        Label(
-                            L("Saved \(outputs.count) files: \(byteText(before)) → \(byteText(after))"),
-                            systemImage: "checkmark.circle.fill"
-                        )
-                        .foregroundStyle(.green)
-                    }
-                    Spacer()
-                    if !outputs.isEmpty {
-                        Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
-                    }
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(rows) { row in
-                            if let error = row.error {
-                                ErrorMessage(text: "\(row.source.lastPathComponent): \(error)").font(.callout)
-                            } else if let result = row.result {
-                                if result.output == nil {
-                                    Text(L("\(row.source.lastPathComponent): already as small as these settings allow, not saved"))
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text(
-                                        L(
-                                            "\(row.source.lastPathComponent): \(byteText(result.originalBytes)) → \(byteText(result.compressedBytes)), \(result.savedFraction.formatted(.percent.precision(.fractionLength(0)))) smaller"
-                                        )
-                                    )
-                                    .font(.callout)
-                                    .monospacedDigit()
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 160)
-            }
-        }
-    }
-
-    private func byteText(_ bytes: Int64) -> String {
+    private static func byteText(_ bytes: Int64) -> String {
         bytes.formatted(.byteCount(style: .file))
     }
 
     private func run() {
         let files = self.files, options = self.options, output = model.outputDirectory, toolID = tool.id
         isProcessing = true
+        results = []
+        summaryText = nil
         Task {
-            results = await Task.detached(priority: .userInitiated) {
-                files.map { url in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> ([FileResult], Int64, Int64, Int) in
+                var beforeTotal: Int64 = 0
+                var afterTotal: Int64 = 0
+                var savedCount = 0
+                let items = files.map { url -> FileResult in
                     let accessing = url.startAccessingSecurityScopedResource()
                     defer { if accessing { url.stopAccessingSecurityScopedResource() } }
                     do {
-                        let result = try ImageCompressor.compress(url, options: options, output: output, tool: toolID)
-                        return Row(source: url, result: result, error: nil)
+                        let compressed = try ImageCompressor.compress(url, options: options, output: output, tool: toolID)
+                        if let out = compressed.output {
+                            beforeTotal += compressed.originalBytes
+                            afterTotal += compressed.compressedBytes
+                            savedCount += 1
+                            let detail = L(
+                                "\(Self.byteText(compressed.originalBytes)) → \(Self.byteText(compressed.compressedBytes)), \(compressed.savedFraction.formatted(.percent.precision(.fractionLength(0)))) smaller"
+                            )
+                            return FileResult(source: url, output: out, error: nil, detail: detail)
+                        }
+                        return FileResult(source: url, output: nil, error: nil, detail: L("already small, skipped"), isSkipped: true)
                     } catch {
-                        return Row(source: url, result: nil, error: error.localizedDescription)
+                        return FileResult(source: url, output: nil, error: error.localizedDescription)
                     }
                 }
+                return (items, beforeTotal, afterTotal, savedCount)
             }.value
+            results = outcome.0
+            if outcome.3 > 0 {
+                let countText = outcome.3 == 1 ? L("Saved 1 file") : L("Saved \(outcome.3) files")
+                summaryText = L("\(countText): \(Self.byteText(outcome.1)) → \(Self.byteText(outcome.2))")
+            }
             isProcessing = false
         }
     }

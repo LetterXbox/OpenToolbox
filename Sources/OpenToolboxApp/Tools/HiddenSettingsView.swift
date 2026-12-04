@@ -38,43 +38,57 @@ struct HiddenSettingsView: View {
 
     var body: some View {
         ToolPage(tool: tool) {
-            Picker(L("Setting"), selection: $selectedID) {
-                ForEach(HiddenSetting.all) { option in
-                    Text(option.title).tag(option.id)
+            HSplitView {
+                List(HiddenSetting.all, selection: $selectedID) { option in
+                    Text(option.title)
+                        .tag(option.id)
                 }
-            }
-            .disabled(isApplying)
+                .disabled(isApplying)
+                .frame(minWidth: 210, idealWidth: 250, maxWidth: 320)
 
-            Pane(setting.title, accessory: {
-                Button(L("Refresh"), systemImage: "arrow.clockwise") { refresh() }
-                    .disabled(isApplying)
-            }) {
-                Text(setting.explanation).foregroundStyle(.secondary)
-                MacUtilityMetrics(rows: [
-                    (L("Preference"), setting.id),
-                    (L("Current value"), currentValue),
-                    (L("Default value"), setting.defaultValue.map(describe) ?? L("System default")),
-                ])
-                editor.disabled(isApplying)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Pane(setting.title, accessory: {
+                            Button(L("Refresh"), systemImage: "arrow.clockwise") { refresh() }
+                                .disabled(isApplying)
+                        }) {
+                            Text(setting.explanation).foregroundStyle(.secondary)
+                            MetricsGrid(rows: [
+                                (L("Preference"), setting.id),
+                                (L("Current value"), currentValue),
+                                (L("Default value"), setting.defaultValue.map(describe) ?? L("System default")),
+                            ])
+                            .surfaceCard()
 
-                HStack {
-                    Button(L("Apply…")) {
-                        if let draft { prepareChange(draft) }
+                            OptionsGroup {
+                                editor
+                            }
+                            .disabled(isApplying)
+
+                            HStack(spacing: 10) {
+                                Button(L("Apply…")) {
+                                    if let draft { prepareChange(draft) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isApplying || draft.map { setting.defaultsArguments(for: $0) == nil } != false)
+                                Button(L("Reset to Default…")) { prepareChange(nil) }
+                                    .disabled(isApplying || reading?.hasUserOverride != true)
+                                if isApplying {
+                                    ProgressView().controlSize(.small).accessibilityLabel(L("Applying the setting"))
+                                }
+                            }
+                        }
+                        if let message {
+                            StatusMessage(.success, text: message)
+                        }
+                        if let error {
+                            ErrorMessage(text: error)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isApplying || draft.map { setting.defaultsArguments(for: $0) == nil } != false)
-                    Button(L("Reset to Default…")) { prepareChange(nil) }
-                        .disabled(isApplying || reading?.hasUserOverride != true)
-                    if isApplying {
-                        ProgressView().controlSize(.small).accessibilityLabel(L("Applying the setting"))
-                    }
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            if let message {
-                Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
-            }
-            if let error {
-                ErrorMessage(text: error)
+                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onAppear { refresh() }

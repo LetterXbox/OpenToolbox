@@ -96,12 +96,11 @@ struct LocalNetworkView: View {
                             tint: report.proxy.hasActiveProxy ? .orange : .green
                         )
                     }) {
-                        MacUtilityMetrics(rows: proxyRows(report.proxy))
+                        MetricsGrid(rows: proxyRows(report.proxy))
+                            .surfaceCard()
                     }
 
-                    Pane(L("DNS resolvers"), accessory: {
-                        Badge(text: L("\(report.resolvers.count)"), tint: .secondary)
-                    }) {
+                    Pane(L("DNS resolvers"), count: report.resolvers.count) {
                         if report.resolvers.isEmpty {
                             Text(L("No DNS resolvers reported.")).foregroundStyle(.secondary)
                         } else {
@@ -116,7 +115,7 @@ struct LocalNetworkView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     ForEach(standardResolvers) { resolver in
-                                        resolverCard(resolver, showSectionBadge: !showSectionHeaders)
+                                        resolverCard(resolver, showSectionBadge: false)
                                     }
                                 }
                                 if !scopedResolvers.isEmpty {
@@ -140,10 +139,20 @@ struct LocalNetworkView: View {
 
     @ViewBuilder
     private var bonjourContent: some View {
-        HStack {
-            TextField(L("Service type (e.g. _http._tcp, _ssh._tcp)"), text: $serviceTypeInput)
+        HStack(spacing: 8) {
+            TextField(L("Service type"), text: $serviceTypeInput, prompt: Text(verbatim: "_http._tcp"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { startBonjour() }
+
+            Menu(L("Common")) {
+                ForEach(LocalNetworkInspector.commonBonjourTypes) { item in
+                    Button("\(item.localizedTitle) (\(item.type))") {
+                        serviceTypeInput = item.type
+                        if browseHandle != nil { startBonjour() }
+                    }
+                }
+            }
+            .fixedSize()
 
             if browseHandle != nil {
                 Button(L("Stop")) { stopBonjour() }
@@ -154,73 +163,79 @@ struct LocalNetworkView: View {
             }
         }
 
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(LocalNetworkInspector.commonBonjourTypes) { item in
-                    Button {
-                        serviceTypeInput = item.type
-                        if browseHandle != nil { startBonjour() }
-                    } label: {
-                        Text("\(item.localizedTitle) (\(item.type))")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(serviceTypeInput == item.type ? .accentColor : nil)
-                }
-            }
-        }
-
         if let bonjourError {
             ErrorMessage(text: bonjourError)
         }
 
-        Pane(L("Discovered services"), accessory: {
-            Badge(text: L("\(discoveredServices.count)"), tint: discoveredServices.isEmpty ? .secondary : .green)
-        }) {
+        Pane(L("Discovered services"), count: discoveredServices.count) {
             if !hasScannedBonjour {
-                Text(L("Click Scan Local Network to browse Bonjour services on your LAN. macOS may prompt for Local Network permission."))
+                Text(L("macOS may ask for Local Network permission."))
                     .foregroundStyle(.secondary)
             } else if discoveredServices.isEmpty {
                 Text(browseHandle != nil ? L("Scanning local network…") : L("No services found."))
                     .foregroundStyle(.secondary)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(discoveredServices) { service in
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(service.name).fontWeight(.medium)
-                                    Text("\(service.type).\(service.domain)")
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                                Spacer()
-                                ForEach(service.interfaces, id: \.self) { iface in
-                                    Badge(text: iface, tint: .secondary)
-                                }
-                                InlineCopyButton(text: "\(service.name).\(service.type).\(service.domain)")
-                            }
-                            .padding(10)
-                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                Table(of: BonjourDiscoveredService.self) {
+                    TableColumn(L("Name")) { service in
+                        Text(service.name)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                    }
+                    .width(min: 140, ideal: 200)
+
+                    TableColumn(L("Service")) { service in
+                        Text("\(service.type).\(service.domain)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(1)
+                    }
+
+                    TableColumn(L("Interfaces")) { service in
+                        Text(service.interfaces.joined(separator: ", "))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .width(min: 80, ideal: 110)
+
+                    TableColumn(L("Copy")) { service in
+                        HStack {
+                            Spacer(minLength: 0)
+                            InlineCopyButton(text: "\(service.name).\(service.type).\(service.domain)")
                         }
                     }
+                    .width(44)
+                } rows: {
+                    ForEach(discoveredServices) { service in
+                        TableRow(service)
+                            .contextMenu {
+                                Button(L("Copy")) {
+                                    Clipboard.copy("\(service.name).\(service.type).\(service.domain)")
+                                }
+                            }
+                    }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                )
             }
         }
     }
 
     private func resolverCard(_ resolver: DNSResolverInfo, showSectionBadge: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(L("Resolver #\(String(resolver.number))")).fontWeight(.medium)
-                if showSectionBadge {
-                    Badge(
-                        text: resolver.section == "Scoped" ? L("Scoped") : L("Standard"),
-                        tint: resolver.section == "Scoped" ? .blue : .secondary
-                    )
+                if showSectionBadge, resolver.section == "Scoped" {
+                    Badge(text: L("Scoped"), tint: .blue)
                 }
                 if let iface = resolver.interfaceName {
-                    Badge(text: iface, tint: .secondary)
+                    Text(iface)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if !resolver.nameservers.isEmpty {
@@ -244,8 +259,7 @@ struct LocalNetworkView: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .surfaceCard(padding: 10)
     }
 
     private func proxyRows(_ proxy: ProxyConfiguration) -> [(String, String?)] {

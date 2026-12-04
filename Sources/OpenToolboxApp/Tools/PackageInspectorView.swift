@@ -144,35 +144,32 @@ struct PackageInspectorView: View {
     @ViewBuilder
     private var packageFileContent: some View {
         let targetURL = fileState.targetURL
-        HStack(spacing: 12) {
-            if let targetURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
-                    .resizable()
-                    .frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(targetURL.lastPathComponent).font(.headline)
-                    Text(targetURL.path)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        DropZone(isEmpty: targetURL == nil, isTargeted: isTargeted, minHeight: 84) {
+            HStack(spacing: 12) {
+                if let targetURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                        .resizable()
+                        .frame(width: 36, height: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(targetURL.lastPathComponent).font(.headline)
+                        Text(targetURL.path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Image(systemName: "shippingbox").font(.title).foregroundStyle(.tertiary)
+                    Text(L("Drop a .pkg installer")).foregroundStyle(.secondary)
                 }
-            } else {
-                Image(systemName: "shippingbox").font(.title2).foregroundStyle(.secondary)
-                Text(L("Drop a .pkg installer to preview its payload files")).foregroundStyle(.secondary)
+                Spacer()
+                if fileState.isLoading {
+                    ProgressView().controlSize(.small)
+                }
+                Button(L("Choose .pkg…"), action: choosePackage)
+                    .disabled(fileState.isLoading)
             }
-            Spacer()
-            if fileState.isLoading {
-                ProgressView().controlSize(.small)
-            }
-            Button(L("Choose .pkg…"), action: choosePackage)
-                .disabled(fileState.isLoading)
         }
-        .padding(12)
-        .background(
-            (isTargeted ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
         .dropDestination(for: URL.self) { urls, _ in
             guard let first = urls.first, first.isFileURL else { return false }
             inspectPackage(first)
@@ -198,12 +195,7 @@ struct PackageInspectorView: View {
                 )
             }
             if hasUnavailableBom {
-                Label(
-                    L("One or more package components have an unavailable file list."),
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.caption)
-                .foregroundStyle(.orange)
+                StatusMessage(.warning, text: L("One or more package components have an unavailable file list."))
             }
 
             ScrollView {
@@ -240,11 +232,7 @@ struct PackageInspectorView: View {
                             } else {
                                 CodeOutput(text: matchingFiles.prefix(2_000).joined(separator: "\n"))
                                     .frame(minHeight: 140, maxHeight: 280)
-                                if matchingFiles.count > 2_000 {
-                                    Text(L("Showing first 2,000 of \(matchingFiles.count) paths."))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                truncationNote(total: matchingFiles.count)
                             }
                         }
                     }
@@ -299,13 +287,14 @@ struct PackageInspectorView: View {
                         Pane(detail.packageID, accessory: {
                             CopyButton(text: detail.files.joined(separator: "\n"), label: L("Copy Paths"))
                         }) {
-                            MacUtilityMetrics(rows: [
+                            MetricsGrid(rows: [
                                 (L("Version"), detail.version),
                                 (L("Install location"), detail.installLocation),
                                 (L("Volume"), detail.volume),
                                 (L("Installed"), detail.installDate?.formatted(date: .abbreviated, time: .shortened)),
                                 (L("Files"), "\(detail.files.count)"),
                             ])
+                            .surfaceCard()
                         }
 
                         TextField(L("Filter installed files"), text: $receiptFileQuery)
@@ -315,16 +304,21 @@ struct PackageInspectorView: View {
                             text: visibleFiles.prefix(2_000).joined(separator: "\n"),
                             placeholder: L("No files recorded.")
                         )
-                        if visibleFiles.count > 2_000 {
-                            Text(L("Showing first 2,000 of \(visibleFiles.count) paths."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        truncationNote(total: visibleFiles.count)
                     }
                 }
                 .padding(.leading, 12)
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func truncationNote(total: Int) -> some View {
+        if total > 2_000 {
+            Text(L("Showing first 2,000 of \(total) paths."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

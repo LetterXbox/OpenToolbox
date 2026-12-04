@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import OpenToolboxCore
 import SwiftUI
@@ -12,12 +13,11 @@ private struct TextPane<Accessory: View>: View {
 
     var body: some View {
         Pane(title, accessory: { accessory }) {
-            TextEditor(text: $text)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .disabled(!isEditable)
+            if isEditable {
+                CodeEditor(text: $text, font: .body)
+            } else {
+                CodeOutput(text: text, font: .body)
+            }
         }
     }
 }
@@ -88,7 +88,7 @@ struct TranslateView: View {
                         .disabled(output.isEmpty)
                 }
             }
-            Text(L("Translation runs on this Mac. macOS may download a language the first time you use it."))
+            Text(L("macOS may download a language on first use."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -211,7 +211,15 @@ struct TextToSpeechView: View {
                 Spacer()
             }
             TextPane(title: L("Text"), text: $text) { EmptyView() }
-            HStack {
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
+                isWorking: isSaving,
+                buttonTitle: L("Save as Audio"),
+                disabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                savedURLs: saved.map { [$0] } ?? [],
+                onRun: save
+            ) {
                 Button(player.isSpeaking ? L("Stop") : L("Speak"), systemImage: player.isSpeaking ? "stop.fill" : "play.fill") {
                     if player.isSpeaking {
                         player.stop()
@@ -220,19 +228,14 @@ struct TextToSpeechView: View {
                     }
                 }
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button(L("Save as Audio"), action: save)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
-                if isSaving { ProgressView().controlSize(.small) }
-                Spacer()
-                if let saved {
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
+
+                Button(L("Manage Voices…")) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
+                .help(L("System Settings → Accessibility → Spoken Content → System Voice → Manage Voices"))
             }
-            if let failure { ErrorMessage(text: failure) }
-            Text(L("More voices: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
         .onAppear {
             guard voices.isEmpty else { return }
@@ -285,39 +288,24 @@ struct TranscribeView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
             FileDropList(files: $files, allowedTypes: [.audio, .movie], prompt: L("Drop audio or video files"))
-            HStack {
+            OptionsGroup {
                 Picker(L("Language"), selection: $localeID) {
                     ForEach(locales, id: \.identifier) { locale in
                         Text(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)
                             .tag(locale.identifier)
                     }
                 }
-                .frame(maxWidth: 320)
                 Picker(L("Save as"), selection: $format) {
                     Text(L("Text")).tag(TranscriptFormat.text)
                     Text(L("Subtitles (SRT)")).tag(TranscriptFormat.srt)
                     Text(L("Subtitles (WebVTT)")).tag(TranscriptFormat.vtt)
                 }
-                .fixedSize()
-                Spacer()
             }
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) { task?.cancel() }
-                    ProgressView().controlSize(.small)
-                    Text(progress).foregroundStyle(.secondary)
-                } else {
-                    Button(L("Transcribe \(files.count) Files"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(files.isEmpty || !locales.contains { $0.identifier == localeID })
-                }
-                Spacer()
-                Text(L("Audio stays on this Mac"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            Text(L("macOS may download a language on first use."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
             if hasLoadedLocales, locales.isEmpty {
                 Text(L("No languages can be transcribed on this Mac."))
                     .foregroundStyle(.secondary)
@@ -325,9 +313,19 @@ struct TranscribeView: View {
             FileResultsView(results: results)
             if !transcript.isEmpty {
                 TextPane(title: L("Transcript"), text: $transcript, isEditable: false) {
-                    Button(L("Copy")) { Clipboard.copy(transcript) }.buttonStyle(.borderless)
+                    CopyButton(text: transcript)
                 }
+                .frame(minHeight: 160)
             }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                progressText: progress,
+                buttonTitle: files.count == 1 ? L("Transcribe 1 File") : L("Transcribe \(files.count) Files"),
+                disabled: files.isEmpty || !locales.contains { $0.identifier == localeID },
+                onRun: run,
+                onStop: { task?.cancel() }
+            )
         }
         .task {
             guard locales.isEmpty else { return }
@@ -437,7 +435,7 @@ struct SummarizeView: View {
                         .disabled(summary.isEmpty)
                 }
             }
-            Text(L("Summaries are written on this Mac by Apple Intelligence and can contain mistakes."))
+            Text(L("Summaries can contain mistakes."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }

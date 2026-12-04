@@ -42,19 +42,16 @@ struct ClipboardInspectorView: View {
                 let typeCount = snapshot.entries.count == 1
                     ? L("1 type")
                     : L("\(snapshot.entries.count) types")
-                Badge(
-                    text: "\(typeCount) · #\(String(snapshot.changeCount))",
-                    tint: .secondary
-                )
+                Text("\(typeCount) · #\(String(snapshot.changeCount))")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
 
             if let message {
-                Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
+                StatusMessage(.success, text: message)
             }
             if let warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.callout)
+                StatusMessage(.warning, text: warning)
             }
 
             if snapshot.entries.isEmpty {
@@ -81,12 +78,11 @@ struct ClipboardInspectorView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if let entry = selectedEntry, let preview = loadedPreview {
                             Pane(entry.typeIdentifier, accessory: {
-                                Badge(
-                                    text: ByteCountFormatter.string(
-                                        fromByteCount: Int64(preview.byteCount), countStyle: .file
-                                    ),
-                                    tint: .secondary
-                                )
+                                Text(ByteCountFormatter.string(
+                                    fromByteCount: Int64(preview.byteCount), countStyle: .file
+                                ))
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
                                 if preview.textPreview != nil && !entry.isImage {
                                     Picker(L("Format"), selection: $previewMode) {
                                         ForEach(PreviewMode.allCases) { mode in

@@ -32,7 +32,7 @@ struct DefaultAppsView: View {
 
     var body: some View {
         ToolPage(tool: tool) {
-            HStack {
+            HStack(spacing: 8) {
                 Picker(L("Category"), selection: $mode) {
                     ForEach(Mode.allCases) { item in
                         Text(item.title).tag(item)
@@ -40,12 +40,13 @@ struct DefaultAppsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 240)
                 .disabled(isWorking)
 
                 TextField(
-                    mode == .fileTypes ? L("Extension (e.g. md, json, mkv)") : L("Scheme (e.g. http, mailto, ssh)"),
-                    text: $customInput
+                    mode == .fileTypes ? L("Extension") : L("Scheme"),
+                    text: $customInput,
+                    prompt: Text(verbatim: mode == .fileTypes ? "md, json, mkv" : "http, mailto, ssh")
                 )
                 .textFieldStyle(.roundedBorder)
                 .disabled(isWorking)
@@ -53,28 +54,22 @@ struct DefaultAppsView: View {
                     if !isWorking { inspectCurrentInput() }
                 }
 
+                Menu(L("Presets")) {
+                    ForEach(presets) { preset in
+                        Button("\(preset.localizedTitle) (\(preset.target.displayLabel))") {
+                            selectPreset(preset)
+                        }
+                    }
+                }
+                .fixedSize()
+                .disabled(isWorking)
+
                 Button(L("Inspect")) { inspectCurrentInput() }
                     .disabled(customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(presets) { preset in
-                        let selected = inspection?.target == preset.target
-                        Button {
-                            selectPreset(preset)
-                        } label: {
-                            Text("\(preset.localizedTitle) (\(preset.target.displayLabel))")
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(selected ? .accentColor : nil)
-                        .disabled(isWorking)
-                    }
-                }
-            }
-
             if let message {
-                Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
+                StatusMessage(.success, text: message)
             }
             if let error {
                 ErrorMessage(text: error)
@@ -90,7 +85,7 @@ struct DefaultAppsView: View {
                         HStack(spacing: 12) {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: current.url.path))
                                 .resizable()
-                                .frame(width: 40, height: 40)
+                                .frame(width: 36, height: 36)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(current.name).font(.headline)
@@ -108,51 +103,79 @@ struct DefaultAppsView: View {
                                 NSWorkspace.shared.activateFileViewerSelecting([current.url])
                             }
                         }
-                        .padding(10)
-                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .surfaceCard(padding: 10)
                     } else {
                         Text(L("No default application is assigned.")).foregroundStyle(.secondary)
                     }
                 }
 
-                Pane(L("Available applications"), accessory: {
+                Pane(L("Available applications"), count: inspection.candidates.count, accessory: {
                     Button(L("Choose Other App…"), action: chooseOtherApp)
                         .disabled(isWorking)
                 }) {
                     if inspection.candidates.isEmpty {
                         Text(L("No registered applications found.")).foregroundStyle(.secondary)
                     } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(inspection.candidates) { app in
-                                    let isCurrent = app.url == inspection.currentDefault?.url
-                                    HStack(spacing: 10) {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
-                                            .resizable()
-                                            .frame(width: 28, height: 28)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(app.name).fontWeight(.medium)
-                                            Text(app.url.path)
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
+                        Table(of: DefaultAppCandidate.self) {
+                            TableColumn(L("Application")) { app in
+                                HStack(spacing: 8) {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                                        .resizable()
+                                        .frame(width: 20, height: 20)
+                                    Text(app.name)
+                                        .fontWeight(.medium)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .width(min: 140, ideal: 200)
+
+                            TableColumn(L("Location")) { app in
+                                Text(app.url.path)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(app.url.path)
+                            }
+
+                            TableColumn(L("Action")) { app in
+                                let isCurrent = app.url == inspection.currentDefault?.url
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    if isCurrent {
+                                        Badge(text: L("Default"), tint: .green)
+                                    } else {
+                                        Button(L("Set as Default")) {
+                                            applyDefault(app.url, for: inspection.target)
                                         }
-                                        Spacer()
-                                        if isCurrent {
-                                            Badge(text: L("Default"), tint: .green)
-                                        } else {
+                                        .controlSize(.small)
+                                        .disabled(isWorking)
+                                    }
+                                }
+                            }
+                            .width(min: 110, ideal: 120, max: 140)
+                        } rows: {
+                            ForEach(inspection.candidates) { app in
+                                let isCurrent = app.url == inspection.currentDefault?.url
+                                TableRow(app)
+                                    .contextMenu {
+                                        if !isCurrent {
                                             Button(L("Set as Default")) {
                                                 applyDefault(app.url, for: inspection.target)
                                             }
                                             .disabled(isWorking)
                                         }
+                                        Button(L("Show in Finder")) {
+                                            NSWorkspace.shared.activateFileViewerSelecting([app.url])
+                                        }
                                     }
-                                    .padding(8)
-                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                                }
                             }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                        )
                     }
                 }
             }

@@ -40,7 +40,8 @@ struct PDFOrganizeView: View {
 
             FileDropList(
                 files: $files, allowedTypes: [.pdf], allowsMultiple: mode == .merge,
-                prompt: mode == .merge ? L("Drop PDFs to merge, in order") : L("Drop a PDF"))
+                prompt: mode == .merge ? L("Drop PDFs to merge, in order") : L("Drop a PDF"),
+                showsCount: mode == .merge)
 
             if let pageCount {
                 Text(pageCount == 1 ? L("1 page") : L("\(pageCount) pages"))

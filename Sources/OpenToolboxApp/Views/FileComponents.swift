@@ -245,9 +245,9 @@ struct FileResultsView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(results) { result in
                                 if let error = result.error {
-                                    ErrorMessage(text: "\(result.source.lastPathComponent): \(error)")
+                                    ErrorMessage(text: L("\(result.source.lastPathComponent): \(error)"))
                                 } else if let detail = result.detail {
-                                    Text("\(result.source.lastPathComponent): \(detail)")
+                                    Text(L("\(result.source.lastPathComponent): \(detail)"))
                                         .font(.callout.monospacedDigit())
                                         .foregroundStyle(result.isSkipped ? .secondary : .primary)
                                 }

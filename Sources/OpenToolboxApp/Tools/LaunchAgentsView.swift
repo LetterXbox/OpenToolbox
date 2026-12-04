@@ -122,32 +122,7 @@ struct LaunchAgentsView: View {
                         .width(min: 86, ideal: 100, max: 118)
 
                         TableColumn(L("Status")) { entry in
-                            HStack(spacing: 4) {
-                                if let pid = entry.runningPID {
-                                    Badge(text: L("PID \(String(pid))"), tint: .green)
-                                } else if entry.isStatusVerified {
-                                    if entry.isEffectivelyDisabled {
-                                        Badge(text: L("Disabled"), tint: .orange)
-                                    } else {
-                                        Text(L("Enabled"))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } else {
-                                    Text(L("Unknown"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .help(
-                                            entry.plistDisabled
-                                                ? L("Disabled in plist; live launchctl status is unavailable.")
-                                                : L("Live launchctl status is unavailable.")
-                                        )
-                                }
-                                if entry.hasDuplicateLabel {
-                                    Badge(text: L("Duplicate"), tint: .orange)
-                                        .help(L("Duplicate Label"))
-                                }
-                            }
+                            statusCell(for: entry)
                         }
                         .width(min: 76, ideal: 94, max: 140)
 
@@ -162,68 +137,14 @@ struct LaunchAgentsView: View {
                         .width(min: 84, ideal: 115, max: 150)
 
                         TableColumn(L("Actions")) { entry in
-                            HStack(spacing: 8) {
-                                Button {
-                                    NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
-                                } label: {
-                                    Image(systemName: "folder")
-                                }
-                                .buttonStyle(.borderless)
-                                .help(L("Show in Finder"))
-                                .accessibilityLabel(L("Show in Finder"))
-
-                                if entry.domain.isManageableWithoutAdmin {
-                                    if entry.isStatusVerified {
-                                        Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
-                                            pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
-                                        }
-                                        .controlSize(.small)
-                                        .fixedSize()
-                                        .disabled(isApplying || isLoading || !entry.canToggle)
-                                    } else {
-                                        Button(L("Refresh"), action: refresh)
-                                            .controlSize(.small)
-                                            .fixedSize()
-                                            .disabled(isApplying || isLoading)
-                                            .help(L("Refresh to verify launchctl status before changing."))
-                                    }
-                                } else {
-                                    Text(L("Read-only"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize()
-                                        .help(L("System launch agents and daemons are read-only in OpenToolbox."))
-                                }
-                            }
+                            actionsCell(for: entry)
                         }
                         .width(min: 108, ideal: 118, max: 132)
                     } rows: {
                         ForEach(filteredEntries) { entry in
                             TableRow(entry)
                                 .contextMenu {
-                                    Button(L("Copy Label")) {
-                                        Clipboard.copy(entry.label)
-                                    }
-                                    if let command = entry.commandSummary {
-                                        Button(L("Copy Command")) {
-                                            Clipboard.copy(command)
-                                        }
-                                    }
-                                    Divider()
-                                    Button(L("Show in Finder")) {
-                                        NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
-                                    }
-                                    if entry.domain.isManageableWithoutAdmin {
-                                        if entry.isStatusVerified {
-                                            Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
-                                                pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
-                                            }
-                                            .disabled(isApplying || isLoading || !entry.canToggle)
-                                        } else {
-                                            Button(L("Refresh"), action: refresh)
-                                                .disabled(isApplying || isLoading)
-                                        }
-                                    }
+                                    rowContextMenu(for: entry)
                                 }
                         }
                     }
@@ -277,6 +198,100 @@ struct LaunchAgentsView: View {
             }
         }
         .reportsActivity(isLoading || isApplying)
+    }
+
+    @ViewBuilder
+    private func statusCell(for entry: LaunchAgentEntry) -> some View {
+        HStack(spacing: 4) {
+            if let pid = entry.runningPID {
+                Badge(text: L("PID \(String(pid))"), tint: .green)
+            } else if entry.isStatusVerified {
+                if entry.isEffectivelyDisabled {
+                    Badge(text: L("Disabled"), tint: .orange)
+                } else {
+                    Text(L("Enabled"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(L("Unknown"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(
+                        entry.plistDisabled
+                            ? L("Disabled in plist; live launchctl status is unavailable.")
+                            : L("Live launchctl status is unavailable.")
+                    )
+            }
+            if entry.hasDuplicateLabel {
+                Badge(text: L("Duplicate"), tint: .orange)
+                    .help(L("Duplicate Label"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionsCell(for entry: LaunchAgentEntry) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
+            } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.borderless)
+            .help(L("Show in Finder"))
+            .accessibilityLabel(L("Show in Finder"))
+
+            if entry.domain.isManageableWithoutAdmin {
+                if entry.isStatusVerified {
+                    Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
+                        pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(isApplying || isLoading || !entry.canToggle)
+                } else {
+                    Button(L("Refresh")) { refresh() }
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(isApplying || isLoading)
+                        .help(L("Refresh to verify launchctl status before changing."))
+                }
+            } else {
+                Text(L("Read-only"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help(L("System launch agents and daemons are read-only in OpenToolbox."))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for entry: LaunchAgentEntry) -> some View {
+        Button(L("Copy Label")) {
+            Clipboard.copy(entry.label)
+        }
+        if let command = entry.commandSummary {
+            Button(L("Copy Command")) {
+                Clipboard.copy(command)
+            }
+        }
+        Divider()
+        Button(L("Show in Finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
+        }
+        if entry.domain.isManageableWithoutAdmin {
+            if entry.isStatusVerified {
+                Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
+                    pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                }
+                .disabled(isApplying || isLoading || !entry.canToggle)
+            } else {
+                Button(L("Refresh")) { refresh() }
+                    .disabled(isApplying || isLoading)
+            }
+        }
     }
 
     private func triggerSummary(for entry: LaunchAgentEntry) -> String {

@@ -55,20 +55,14 @@ struct TimestampConverterView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(TimestampConverter.representations(of: value.date, timeZone: timeZone)) { item in
-                        GridRow {
-                            Text(item.kind.localizedName)
-                                .foregroundStyle(.secondary)
-                            Text(item.value)
-                                .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            InlineCopyButton(text: item.value)
-                        }
-                    }
-                }
-                .padding(.top, 4)
+                MetricsGrid(
+                    rows: TimestampConverter.representations(of: value.date, timeZone: timeZone).map {
+                        ($0.kind.localizedName, $0.value)
+                    },
+                    copyable: true,
+                    monospaced: true
+                )
+                .surfaceCard()
             }
         }
     }

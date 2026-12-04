@@ -30,9 +30,9 @@ struct WatermarkView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image, .pdf], prompt: L("Drop images or PDFs here"))
-            Form {
+            OptionsGroup {
                 Picker(L("Watermark"), selection: $kind) {
                     Text(L("Text")).tag(Kind.text)
                     Text(L("Image")).tag(Kind.image)
@@ -40,7 +40,7 @@ struct WatermarkView: View {
                 .pickerStyle(.segmented)
                 switch kind {
                 case .text:
-                    TextField(L("Text"), text: $text, prompt: Text(L("For example, Draft")))
+                    TextField(L("Text"), text: $text, prompt: Text(L("Draft")))
                     Picker(L("Color"), selection: $textColor) {
                         Text(L("White")).tag(WatermarkOptions.TextColor.white)
                         Text(L("Gray")).tag(WatermarkOptions.TextColor.gray)
@@ -80,20 +80,16 @@ struct WatermarkView: View {
                 }
                 Toggle(L("Diagonal"), isOn: $isDiagonal)
             }
-            .formStyle(.grouped)
-            .frame(maxHeight: 360)
-
-            HStack {
-                Button(L("Watermark \(files.count) Files"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || content == nil || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: files.isEmpty
+                    ? L("Watermark Files")
+                    : (files.count == 1 ? L("Watermark 1 File") : L("Watermark \(files.count) Files")),
+                disabled: files.isEmpty || content == nil,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }

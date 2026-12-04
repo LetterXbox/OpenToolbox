@@ -165,36 +165,33 @@ struct FileMetadataView: View {
     @ViewBuilder
     private var metadataContent: some View {
         let targetURL = inspectState.targetURL
-        HStack(spacing: 12) {
-            if let targetURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
-                    .resizable()
-                    .frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(targetURL.lastPathComponent).font(.headline)
-                    Text(targetURL.path)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        DropZone(isEmpty: targetURL == nil, isTargeted: isTargetedFile, minHeight: 84) {
+            HStack(spacing: 12) {
+                if let targetURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                        .resizable()
+                        .frame(width: 36, height: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(targetURL.lastPathComponent).font(.headline)
+                        Text(targetURL.path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Image(systemName: "doc.text.magnifyingglass").font(.title).foregroundStyle(.tertiary)
+                    Text(L("Drop a file or folder to inspect")).foregroundStyle(.secondary)
                 }
-            } else {
-                Image(systemName: "doc.text.magnifyingglass").font(.title2).foregroundStyle(.secondary)
-                Text(L("Drop a file or folder to inspect")).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(L("Choose…"), action: chooseFileOrFolder)
-                .disabled(inspectState.isLoading)
-            if let targetURL {
-                Button(L("Refresh"), systemImage: "arrow.clockwise") { inspectFile(targetURL) }
+                Spacer()
+                Button(L("Choose…"), action: chooseFileOrFolder)
                     .disabled(inspectState.isLoading)
+                if let targetURL {
+                    Button(L("Refresh"), systemImage: "arrow.clockwise") { inspectFile(targetURL) }
+                        .disabled(inspectState.isLoading)
+                }
             }
         }
-        .padding(12)
-        .background(
-            (isTargetedFile ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
         .dropDestination(for: URL.self) { urls, _ in
             guard let first = urls.first, first.isFileURL else { return false }
             inspectFile(first)
@@ -202,7 +199,7 @@ struct FileMetadataView: View {
         } isTargeted: { isTargetedFile = $0 }
 
         if let metadataMessage {
-            Label(metadataMessage, systemImage: "checkmark.circle").foregroundStyle(.green)
+            StatusMessage(.success, text: metadataMessage)
         }
         if let metadataError {
             ErrorMessage(text: metadataError)
@@ -237,9 +234,7 @@ struct FileMetadataView: View {
                         }
                     }
 
-                    Pane(L("Extended attributes"), accessory: {
-                        Badge(text: L("\(inspection.attributes.count)"), tint: .secondary)
-                    }) {
+                    Pane(L("Extended attributes"), count: inspection.attributes.count) {
                         if inspection.attributes.isEmpty {
                             Text(L("No extended attributes on this item.")).foregroundStyle(.secondary)
                         } else {
@@ -249,12 +244,11 @@ struct FileMetadataView: View {
                                         HStack {
                                             Text(attr.name).font(.callout.monospaced()).fontWeight(.medium)
                                                 .textSelection(.enabled)
-                                            Badge(
-                                                text: ByteCountFormatter.string(
-                                                    fromByteCount: Int64(attr.byteCount), countStyle: .file
-                                                ),
-                                                tint: .secondary
-                                            )
+                                            Text(ByteCountFormatter.string(
+                                                fromByteCount: Int64(attr.byteCount), countStyle: .file
+                                            ))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
                                             Spacer()
                                             if !attr.preview.isEmpty {
                                                 InlineCopyButton(text: attr.preview)
@@ -273,18 +267,15 @@ struct FileMetadataView: View {
                                                 .textSelection(.enabled)
                                         }
                                     }
-                                    .padding(8)
-                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                    .surfaceCard(padding: 10)
                                 }
                             }
                         }
                     }
 
-                    Pane(L("Spotlight metadata"), accessory: {
+                    Pane(L("Spotlight metadata"), count: isLoadingSpotlight ? nil : spotlightEntries.count, accessory: {
                         if isLoadingSpotlight {
                             ProgressView().controlSize(.small)
-                        } else {
-                            Badge(text: L("\(spotlightEntries.count)"), tint: .secondary)
                         }
                     }) {
                         if let spotlightError {
@@ -309,8 +300,7 @@ struct FileMetadataView: View {
                                             .multilineTextAlignment(.trailing)
                                             .textSelection(.enabled)
                                     }
-                                    .padding(6)
-                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                    .surfaceCard(padding: 8)
                                 }
                             }
                         }
@@ -323,37 +313,34 @@ struct FileMetadataView: View {
     @ViewBuilder
     private var cleanupContent: some View {
         let targetURL = cleanupState.targetURL
-        HStack(spacing: 12) {
-            if let targetURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
-                    .resizable()
-                    .frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(targetURL.lastPathComponent).font(.headline)
-                    Text(targetURL.path)
-                        .font(.caption.monospaced())
+        DropZone(isEmpty: targetURL == nil, isTargeted: isTargetedFolder, minHeight: 84) {
+            HStack(spacing: 12) {
+                if let targetURL {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                        .resizable()
+                        .frame(width: 36, height: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(targetURL.lastPathComponent).font(.headline)
+                        Text(targetURL.path)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Image(systemName: "externaldrive.badge.checkmark").font(.title).foregroundStyle(.tertiary)
+                    Text(L("Drop a folder or drive"))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
                 }
-            } else {
-                Image(systemName: "externaldrive.badge.checkmark").font(.title2).foregroundStyle(.secondary)
-                Text(L("Drop a folder or external drive to scan for ._* and .DS_Store files"))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(L("Choose Folder…"), action: chooseCleanupFolder)
-                .disabled(cleanupState.isScanning || isCleaning)
-            if let targetURL {
-                Button(L("Rescan"), systemImage: "arrow.clockwise") { scanCleanup(targetURL) }
+                Spacer()
+                Button(L("Choose Folder…"), action: chooseCleanupFolder)
                     .disabled(cleanupState.isScanning || isCleaning)
+                if let targetURL {
+                    Button(L("Rescan"), systemImage: "arrow.clockwise") { scanCleanup(targetURL) }
+                        .disabled(cleanupState.isScanning || isCleaning)
+                }
             }
         }
-        .padding(12)
-        .background(
-            (isTargetedFolder ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
         .dropDestination(for: URL.self) { urls, _ in
             guard !isCleaning, let first = urls.first, first.isFileURL else { return false }
             scanCleanup(first)
@@ -361,12 +348,10 @@ struct FileMetadataView: View {
         } isTargeted: { isTargetedFolder = $0 }
 
         if let cleanupMessage {
-            Label(cleanupMessage, systemImage: "checkmark.circle").foregroundStyle(.green)
+            StatusMessage(.success, text: cleanupMessage)
         }
         if let cleanupWarning {
-            Label(cleanupWarning, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.callout)
+            StatusMessage(.warning, text: cleanupWarning)
         }
         if let cleanupError {
             ErrorMessage(text: cleanupError)
@@ -398,12 +383,9 @@ struct FileMetadataView: View {
             }
 
             if scan.totalCount == 0 {
-                Label(L("No AppleDouble (._*) or .DS_Store files found."), systemImage: "checkmark.circle")
-                    .foregroundStyle(.green)
+                StatusMessage(.success, text: L("No AppleDouble (._*) or .DS_Store files found."))
             } else {
-                Pane(L("Matched files"), accessory: {
-                    Badge(text: L("\(scan.totalCount)"), tint: .orange)
-                }) {
+                Pane(L("Matched files"), count: scan.totalCount) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(scan.appleDoubleFiles + scan.dsStoreFiles) { item in

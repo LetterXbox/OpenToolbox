@@ -53,61 +53,60 @@ struct AppInspectorView: View {
 
     var body: some View {
         ToolPage(tool: tool) {
-            HStack(spacing: 12) {
-                if let report = state.report {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: report.url.path))
-                        .resizable()
-                        .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(report.name).font(.headline)
-                            Badge(text: report.targetKind.localizedTitle, tint: .secondary)
-                            if let gatekeeper = gatekeeperResult?.assessment {
-                                switch gatekeeper.verdict {
-                                case .accepted:
-                                    Badge(text: L("Gatekeeper Accepted"), tint: .green)
-                                case .rejected:
-                                    Badge(text: L("Gatekeeper Rejected"), tint: .orange)
-                                case .error:
-                                    Badge(text: L("Gatekeeper Unavailable"), tint: .red)
+            DropZone(isEmpty: state.report == nil && state.targetURL == nil, isTargeted: isTargeted, minHeight: 88) {
+                HStack(spacing: 12) {
+                    if let report = state.report {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: report.url.path))
+                            .resizable()
+                            .frame(width: 40, height: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(report.name).font(.headline)
+                                Text(report.targetKind.localizedTitle)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                if let gatekeeper = gatekeeperResult?.assessment {
+                                    switch gatekeeper.verdict {
+                                    case .accepted:
+                                        Badge(text: L("Gatekeeper Accepted"), tint: .green)
+                                    case .rejected:
+                                        Badge(text: L("Gatekeeper Rejected"), tint: .orange)
+                                    case .error:
+                                        Badge(text: L("Gatekeeper Unavailable"), tint: .red)
+                                    }
                                 }
                             }
+                            Text(report.url.path)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
-                        Text(report.url.path)
-                            .font(.caption.monospaced())
+                    } else if let targetURL = state.targetURL {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
+                            .resizable()
+                            .frame(width: 40, height: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(targetURL.lastPathComponent).font(.headline)
+                            Text(targetURL.path)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    } else {
+                        Image(systemName: "app.dashed").font(.title).foregroundStyle(.tertiary)
+                        Text(L("Drop an app, disk image, installer package, or binary"))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
-                } else if let targetURL = state.targetURL {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetURL.path))
-                        .resizable()
-                        .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(targetURL.lastPathComponent).font(.headline)
-                        Text(targetURL.path)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    Spacer()
+                    if state.isLoading {
+                        ProgressView().controlSize(.small)
                     }
-                } else {
-                    Image(systemName: "app.dashed").font(.largeTitle).foregroundStyle(.secondary)
-                    Text(L("Drop an app, disk image, installer package, or binary"))
-                        .foregroundStyle(.secondary)
+                    Button(L("Choose…"), action: chooseItem)
+                        .disabled(state.isLoading)
                 }
-                Spacer()
-                if state.isLoading {
-                    ProgressView().controlSize(.small)
-                }
-                Button(L("Choose…"), action: chooseItem)
-                    .disabled(state.isLoading)
             }
-            .padding(12)
-            .background(
-                (isTargeted ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
             .dropDestination(for: URL.self) { urls, _ in
                 guard let first = urls.first, first.isFileURL else { return false }
                 inspect(first)
@@ -130,25 +129,29 @@ struct AppInspectorView: View {
                                 NSWorkspace.shared.activateFileViewerSelecting([report.url])
                             }
                         }) {
-                            MacUtilityMetrics(rows: overviewRows(report))
+                            MetricsGrid(rows: overviewRows(report))
+                                .surfaceCard()
                         }
 
                         if let signature = report.signature ?? gatekeeperResult?.packageSignature {
                             Pane(L("Code signature")) {
-                                MacUtilityMetrics(rows: signatureRows(signature))
-                                if !signature.authorities.isEmpty {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(L("Certificate chain"))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        ForEach(signature.authorities.indices, id: \.self) { idx in
-                                            Text("\(idx + 1). \(signature.authorities[idx])")
-                                                .font(.callout.monospaced())
-                                                .textSelection(.enabled)
+                                VStack(alignment: .leading, spacing: 10) {
+                                    MetricsGrid(rows: signatureRows(signature))
+                                    if !signature.authorities.isEmpty {
+                                        Divider()
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(L("Certificate chain"))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            ForEach(signature.authorities.indices, id: \.self) { idx in
+                                                Text("\(idx + 1). \(signature.authorities[idx])")
+                                                    .font(.callout.monospaced())
+                                                    .textSelection(.enabled)
+                                            }
                                         }
                                     }
-                                    .padding(.top, 4)
                                 }
+                                .surfaceCard()
                             }
                         }
 
@@ -166,7 +169,8 @@ struct AppInspectorView: View {
                             } else if let gatekeeper = gatekeeperResult?.assessment {
                                 switch gatekeeper.verdict {
                                 case .accepted, .rejected:
-                                    MacUtilityMetrics(rows: gatekeeperRows(gatekeeper))
+                                    MetricsGrid(rows: gatekeeperRows(gatekeeper))
+                                        .surfaceCard()
                                 case .error:
                                     ErrorMessage(
                                         text: gatekeeper.detail.isEmpty
@@ -175,13 +179,9 @@ struct AppInspectorView: View {
                                     )
                                 }
                             } else {
-                                Text(
-                                    report.targetKind == .package
-                                        ? L("Runs pkgutil and spctl on demand. macOS may contact Apple to check notarization.")
-                                        : L("Runs macOS spctl on demand. macOS may contact Apple to check notarization.")
-                                )
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                Text(L("May contact Apple to check notarization."))
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
                             }
                         }
 
@@ -195,8 +195,7 @@ struct AppInspectorView: View {
                                 ErrorMessage(text: detail ?? L("Could not inspect entitlements."))
                             }
                         case .loaded:
-                            Pane(L("Entitlements"), accessory: {
-                                Badge(text: L("\(report.entitlements.count)"), tint: .secondary)
+                            Pane(L("Entitlements"), count: report.entitlements.count, accessory: {
                                 if let xml = report.entitlementsXML, !report.entitlements.isEmpty {
                                     CopyButton(text: xml, label: L("Copy XML"))
                                 }
@@ -221,8 +220,7 @@ struct AppInspectorView: View {
                                                     .multilineTextAlignment(.trailing)
                                                     .textSelection(.enabled)
                                             }
-                                            .padding(8)
-                                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                            .surfaceCard(padding: 8)
                                         }
                                     }
                                 }

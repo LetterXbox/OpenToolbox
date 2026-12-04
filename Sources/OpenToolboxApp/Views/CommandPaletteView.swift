@@ -26,10 +26,10 @@ struct CommandPaletteView: View {
         }
         let destinations = [
             Entry(
-                id: "app.catalog", title: L("Tool Catalog"), subtitle: L("Enable or disable tools"),
+                id: "app.catalog", title: L("Tool Catalog"), subtitle: "",
                 symbolName: "square.grid.2x2", destination: .catalog),
             Entry(
-                id: "app.engines", title: L("Engines"), subtitle: L("Download and remove on-demand engines"),
+                id: "app.engines", title: L("Engines"), subtitle: "",
                 symbolName: "shippingbox", destination: .engines),
         ]
         let needle = query.trimmingCharacters(in: .whitespaces)
@@ -92,12 +92,15 @@ struct CommandPaletteView: View {
                                     row(entry, isHighlighted: index == highlighted)
                                         .id(entry.id)
                                         .contentShape(Rectangle())
+                                        .onHover { isHovering in
+                                            if isHovering { highlighted = index }
+                                        }
                                         .onTapGesture { activate(entries, at: index) }
                                 }
                             }
                             .padding(6)
                         }
-                        .frame(maxHeight: 340)
+                        .frame(height: min(CGFloat(entries.count) * 34 + 12, 340))
                         .onChange(of: highlighted) { _, newValue in
                             if entries.indices.contains(newValue) {
                                 proxy.scrollTo(entries[newValue].id)
@@ -128,9 +131,11 @@ struct CommandPaletteView: View {
                 .foregroundStyle(isHighlighted ? Color.white : Color.accentColor)
             Text(entry.title)
             Spacer()
-            Text(entry.subtitle)
-                .font(.callout)
-                .foregroundStyle(isHighlighted ? Color.white.opacity(0.8) : Color.secondary)
+            if !entry.subtitle.isEmpty {
+                Text(entry.subtitle)
+                    .font(.callout)
+                    .foregroundStyle(isHighlighted ? Color.white.opacity(0.8) : Color.secondary)
+            }
         }
         .foregroundStyle(isHighlighted ? Color.white : Color.primary)
         .padding(.horizontal, 10)

@@ -140,6 +140,15 @@ struct ExtractFramesTests {
 
 @Suite("Trim audio")
 struct TrimAudioTests {
+    @Test func identifiesFormatKeepingExtensions() {
+        for ext in ["wav", "WAVE", "aif", "aiff", "aifc", "CAF"] {
+            #expect(AudioTrimmer.keepsOriginalFormat(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")))
+        }
+        for ext in ["mp3", "m4a", "flac", ""] {
+            #expect(!AudioTrimmer.keepsOriginalFormat(for: URL(fileURLWithPath: "/tmp/sample.\(ext)")))
+        }
+    }
+
     @Test func wavStaysLosslessAndExact() async throws {
         try await withTemporaryDirectory { directory in
             let source = directory.appending(path: "tone.wav")

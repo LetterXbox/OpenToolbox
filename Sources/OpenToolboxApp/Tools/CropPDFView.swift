@@ -22,10 +22,10 @@ struct CropPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.pdf], allowsMultiple: false, prompt: L("Drop a PDF"))
             HStack(alignment: .top, spacing: 20) {
-                Form {
+                OptionsGroup {
                     Toggle(L("Same margin on every side"), isOn: $sameOnAllSides)
                     if sameOnAllSides {
                         marginField(L("Margin"), value: $top)
@@ -35,28 +35,23 @@ struct CropPDFView: View {
                         marginField(L("Bottom"), value: $bottom)
                         marginField(L("Right"), value: $right)
                     }
-                    TextField(L("Pages (empty = all)"), text: $pageRange)
+                    TextField(L("Pages"), text: $pageRange, prompt: Text(L("All")))
                 }
-                .formStyle(.grouped)
-                .frame(maxWidth: 380, maxHeight: 300)
+                .frame(maxWidth: 380)
 
                 if let url = files.first {
                     CropPreview(url: url, margins: margins)
                         .frame(width: 220, height: 280)
                 }
             }
-
-            HStack {
-                Button(L("Crop and Save"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(files.isEmpty || margins.isZero || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: L("Crop and Save"),
+                disabled: files.isEmpty || margins.isZero,
+                onRun: run
+            )
         }
         .reportsActivity(isProcessing)
     }

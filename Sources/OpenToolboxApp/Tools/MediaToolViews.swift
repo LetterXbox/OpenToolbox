@@ -424,14 +424,12 @@ struct RecordScreenView: View {
 
     var body: some View {
         @Bindable var recorder = recorder
-        ToolPage(tool: tool) {
-            Form {
+        ToolPage(tool: tool, scrollable: true) {
+            OptionsGroup {
                 Toggle(L("Show the pointer"), isOn: $recorder.showsCursor)
                 Toggle(L("Record sound from the Mac"), isOn: $recorder.capturesSystemAudio)
                 Toggle(L("Record the microphone"), isOn: $recorder.capturesMicrophone)
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 160)
             .disabled(recorder.isBusy)
 
             HStack(spacing: 12) {
@@ -468,9 +466,6 @@ struct RecordScreenView: View {
             }
             if let failure = recorder.failure { ErrorMessage(text: failure) }
             UnsavedRecordingsView(output: model.outputDirectory)
-            Text(L("macOS shows a recording indicator in the menu bar while OpenToolbox records."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
         .onDisappear { recorder.close() }
         .reportsActivity(recorder.isBusy)
@@ -810,9 +805,6 @@ struct RecordAudioView: View {
             }
             if let failure = recorder.failure { ErrorMessage(text: failure) }
             UnsavedRecordingsView(output: model.outputDirectory)
-            Text(L("Recordings are saved as AAC audio in \(model.outputBaseDirectory.lastPathComponent)."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
         .onReceive(deviceChanges) { _ in recorder.refreshMicrophones() }
         .onDisappear { recorder.close() }
@@ -836,36 +828,47 @@ struct TrimAudioView: View {
     @State private var failure: String?
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.audio], allowsMultiple: false, prompt: L("Drop an audio file"))
             if let duration {
-                Form {
+                OptionsGroup {
                     LabeledContent(L("Length"), value: MediaTime.format(duration))
                     timeRow(L("Start"), value: $start, text: $startText, range: 0...duration)
                     timeRow(L("End"), value: $end, text: $endText, range: 0...duration)
                     LabeledContent(L("Kept"), value: pendingRange.map { MediaTime.format($0.end - $0.start) } ?? "—")
+                    if let outputFormatLabel {
+                        LabeledContent(L("Output"), value: outputFormatLabel)
+                    }
                 }
-                .formStyle(.grouped)
-                .frame(maxWidth: 620, maxHeight: 250)
             }
             if let failure { ErrorMessage(text: failure) }
-            HStack {
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                buttonTitle: L("Trim and Save"),
+                disabled: pendingRange == nil,
+                onRun: run
+            ) {
                 Button(player?.isPlaying == true ? L("Stop") : L("Play Selection"), action: togglePlayback)
                     .disabled(player?.isPlaying != true && pendingRange == nil)
-                Button(L("Trim and Save"), action: run)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pendingRange == nil || isProcessing)
-                if isProcessing { ProgressView().controlSize(.small) }
-                Spacer()
-                Text(L("WAV, AIFF and CAF keep their format and encoding; other formats are saved as AAC"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
-            FileResultsView(results: results)
         }
         .onChange(of: files) { load() }
         .onDisappear { player?.stop() }
         .reportsActivity(isProcessing)
+    }
+
+    private var outputFormatLabel: String? {
+        guard let url = files.first else { return nil }
+        guard AudioTrimmer.keepsOriginalFormat(for: url) else { return L("AAC (.m4a)") }
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "wav", "wave": return L("WAV (original format)")
+        case "aif", "aiff", "aifc": return L("AIFF (original format)")
+        case "caf": return L("CAF (original format)")
+        default: return L("\(ext.uppercased()) (original format)")
+        }
     }
 
     private func timeRow(_ title: String, value: Binding<Double>, text: Binding<String>, range: ClosedRange<Double>)
@@ -1004,9 +1007,9 @@ struct ExtractFramesView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: [.movie], prompt: L("Drop videos here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true) {
+            FileDropList(files: $files, allowedTypes: [.movie], showsCount: true)
+            OptionsGroup {
                 Picker(L("Frames"), selection: $mode) {
                     Text(L("Spread evenly")).tag(Mode.count)
                     Text(L("Every few seconds")).tag(Mode.every)
@@ -1032,27 +1035,26 @@ struct ExtractFramesView: View {
                 }
                 Toggle(L("Limit the longest edge"), isOn: $limitsSize)
                 if limitsSize {
-                    TextField(L("Pixels"), value: $longEdge, format: .number)
+                    LabeledContent(L("Longest edge")) {
+                        HStack(spacing: 6) {
+                            TextField(L("Pixels"), value: $longEdge, format: .number)
+                                .labelsHidden()
+                                .frame(width: 90)
+                            Text(verbatim: "px").foregroundStyle(.secondary)
+                        }
+                    }
                 }
-            }
-            .formStyle(.grouped)
-            .frame(maxWidth: 560, maxHeight: 280)
-
-            HStack {
-                if isProcessing {
-                    Button(L("Stop")) { task?.cancel() }
-                    ProgressView(value: progress).frame(width: 160)
-                } else {
-                    Button(L("Save Frames"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(files.isEmpty || selection == nil)
-                }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isProcessing,
+                progress: progress,
+                buttonTitle: L("Save Frames"),
+                disabled: files.isEmpty || selection == nil,
+                onRun: run,
+                onStop: { task?.cancel() }
+            )
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isProcessing)

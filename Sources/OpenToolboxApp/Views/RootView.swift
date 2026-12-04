@@ -45,10 +45,20 @@ struct RootView: View {
         .background(
             WindowReader { nsWindow in
                 window.window = nsWindow
-                if nsWindow?.isKeyWindow == true { model.windowBecameKey(window) }
+                let isKey = nsWindow?.isKeyWindow == true
+                if window.isKeyWindow != isKey { window.isKeyWindow = isKey }
+                if isKey { model.windowBecameKey(window) }
             })
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if let key = note.object as? NSWindow, key === window.window { model.windowBecameKey(window) }
+            if let key = note.object as? NSWindow, key === window.window {
+                window.isKeyWindow = true
+                model.windowBecameKey(window)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let resigned = note.object as? NSWindow, resigned === window.window {
+                window.isKeyWindow = false
+            }
         }
         .alert(
             L("Engine error"),
@@ -122,6 +132,7 @@ struct SidebarToolRow: View {
                     .accessibilityLabel(L("Finished"))
             }
         }
+        .help(tool.localizedSummary)
     }
 }
 
@@ -145,6 +156,7 @@ struct DetailView: View {
                     ToolHostView(tool: tool)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .environment(\.toolActivity, ToolActivity(tool: tool, window: window))
+                        .environment(\.isToolPageActive, isShown && window.isKeyWindow && !window.isCommandPaletteVisible)
                         .opacity(isShown ? 1 : 0)
                         .allowsHitTesting(isShown)
                         .disabled(!isShown)
@@ -181,7 +193,7 @@ struct DetailView: View {
             ContentUnavailableView(
                 L("Choose a tool"),
                 systemImage: "wrench.and.screwdriver",
-                description: Text(L("Pick a tool in the sidebar or press ⌘K to search."))
+                description: Text(L("⌘K to search"))
             )
         }
     }
@@ -259,12 +271,7 @@ struct ToolHostView: View {
         let installing = missing.filter { model.engines.isInstalling($0.id) }
         let downloadable = model.engines.downloadableMissingEngines(for: [tool])
         if tool.availability == .planned {
-            ContentUnavailableView(
-                tool.localizedTitle,
-                systemImage: tool.symbolName,
-                description: Text(L("This tool is planned for a later OpenToolbox release."))
-            )
-            .padding(24)
+            PlannedToolView(tool: tool)
         } else if !model.engines.allEnginesInstalled(for: tool) {
             let names = (missing.isEmpty ? tool.requiredEngines : missing.map(\.displayName)).formatted(.list(type: .and))
             ContentUnavailableView {
@@ -281,7 +288,7 @@ struct ToolHostView: View {
                                 .frame(maxWidth: 260)
                         }
                     } else {
-                        Text(L("This tool needs \(names), which is downloaded on demand."))
+                        Text(L("Needs \(names)"))
                     }
                 }
             } actions: {
@@ -301,11 +308,25 @@ struct ToolHostView: View {
                     }
                 }
                 Button(L("Open Engine Manager")) { window.open(.engines) }
+                    .buttonStyle(.link)
             }
             .padding(24)
         } else {
             ToolViewRegistry.view(for: tool)
         }
+    }
+}
+
+private struct PlannedToolView: View {
+    let tool: ToolDescriptor
+
+    var body: some View {
+        ContentUnavailableView(
+            tool.localizedTitle,
+            systemImage: tool.symbolName,
+            description: Text(L("This tool is planned for a later OpenToolbox release."))
+        )
+        .padding(24)
     }
 }
 
@@ -400,11 +421,7 @@ enum ToolViewRegistry {
         case "mac.launch-agents": LaunchAgentsView(tool: tool)
         case "mac.quicklook": QuickLookHelperView(tool: tool)
         default:
-            ContentUnavailableView(
-                tool.localizedTitle,
-                systemImage: tool.symbolName,
-                description: Text(L("This tool is planned for a later OpenToolbox release."))
-            )
+            PlannedToolView(tool: tool)
         }
     }
 }

@@ -15,7 +15,7 @@ struct QuickLookHelperView: View {
     @State private var confirmResetCache = false
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             Pane(L("Finder preview cache")) {
                 HStack(spacing: 10) {
                     Button(L("Reset Generators")) { runCacheAction(clearCache: false) }
@@ -23,6 +23,8 @@ struct QuickLookHelperView: View {
                     Button(L("Reset Thumbnail Cache…")) { confirmResetCache = true }
                         .disabled(isWorking)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surfaceCard()
             }
 
             Pane(L("Render thumbnails")) {
@@ -30,35 +32,33 @@ struct QuickLookHelperView: View {
                     files: $files,
                     allowedTypes: [.item],
                     allowsMultiple: true,
-                    prompt: L("Drop files to render Quick Look thumbnails")
+                    showsCount: true
                 )
 
-                HStack {
+                OptionsGroup {
                     Picker(L("Size"), selection: $thumbnailSize) {
                         ForEach(QuickLookThumbnailSize.allCases) { option in
                             Text(option.title).tag(option)
                         }
                     }
-                    .fixedSize()
-                    .disabled(isWorking)
-
-                    Button(L("Render PNG Thumbnails")) { renderThumbnails() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(files.isEmpty || isWorking)
-
-                    if isWorking {
-                        ProgressView().controlSize(.small)
-                    }
                 }
+                .disabled(isWorking)
             }
 
             if let statusMessage {
-                Label(statusMessage, systemImage: "checkmark.circle").foregroundStyle(.green)
+                StatusMessage(.success, text: statusMessage)
             }
             if let error {
                 ErrorMessage(text: error)
             }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: L("Render PNG Thumbnails"),
+                disabled: files.isEmpty,
+                onRun: renderThumbnails
+            )
         }
         .confirmationDialog(
             L("Reset Quick Look thumbnail cache?"),

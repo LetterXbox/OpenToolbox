@@ -161,15 +161,30 @@ struct MacNativeBatch2Tests {
                 domain: .userAgent,
                 disabledOverrides: overrides,
                 liveStates: live,
+                isStatusVerified: true,
                 fileIdentity: identity
             ))
             #expect(entry.label == "com.example.sync")
             #expect(entry.canToggle == true)
+            #expect(entry.isStatusVerified == true)
             try LaunchAgents.verifyManageableUserAgent(entry, userDirectory: userDir)
+
+            let unverifiedUserEntry = try #require(LaunchAgents.parsePlist(
+                loadedData,
+                url: userPlistURL,
+                domain: .userAgent,
+                disabledOverrides: [:],
+                liveStates: [:],
+                isStatusVerified: false,
+                fileIdentity: identity
+            ))
+            #expect(unverifiedUserEntry.isStatusVerified == false)
+            #expect(unverifiedUserEntry.canToggle == false)
 
             let systemEntry = try #require(LaunchAgents.parsePlist(
                 loadedData, url: userPlistURL, domain: .systemDaemon, fileIdentity: identity
             ))
+            #expect(systemEntry.isStatusVerified == false)
             #expect(throws: LaunchAgentsError.readOnlyDomain("com.example.sync")) {
                 try LaunchAgents.verifyManageableUserAgent(systemEntry, userDirectory: userDir)
             }

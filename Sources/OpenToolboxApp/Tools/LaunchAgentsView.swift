@@ -76,21 +76,16 @@ struct LaunchAgentsView: View {
             }
 
             if let message {
-                Label(message, systemImage: "checkmark.circle").foregroundStyle(.green)
+                StatusMessage(.success, text: message)
             }
             if let warning {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.callout)
-                    .textSelection(.enabled)
+                StatusMessage(.warning, text: warning)
             }
             if let error {
                 ErrorMessage(text: error)
             }
 
-            Pane(L("Background items"), accessory: {
-                Badge(text: L("\(filteredEntries.count)"), tint: .secondary)
-            }) {
+            Pane(L("Background items"), count: filteredEntries.count) {
                 if isLoading && entries.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -98,13 +93,66 @@ struct LaunchAgentsView: View {
                     Text(entries.isEmpty ? L("No launch agents or daemons found.") : L("No items match your filter."))
                         .foregroundStyle(.secondary)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(filteredEntries) { entry in
-                                agentRow(entry)
+                    Table(of: LaunchAgentEntry.self) {
+                        TableColumn(L("Label")) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.label)
+                                    .fontWeight(.medium)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(entry.plistURL.path)
+                                if let command = entry.commandSummary {
+                                    Text(command)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(command)
+                                }
                             }
+                            .padding(.vertical, 2)
+                        }
+                        .width(min: 160, ideal: 220)
+
+                        TableColumn(L("Domain")) { entry in
+                            Text(entry.domain.localizedTitle)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .width(min: 86, ideal: 100, max: 118)
+
+                        TableColumn(L("Status")) { entry in
+                            statusCell(for: entry)
+                        }
+                        .width(min: 76, ideal: 94, max: 140)
+
+                        TableColumn(L("Triggers")) { entry in
+                            Text(triggerSummary(for: entry))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help(triggerSummary(for: entry))
+                        }
+                        .width(min: 84, ideal: 115, max: 150)
+
+                        TableColumn(L("Actions")) { entry in
+                            actionsCell(for: entry)
+                        }
+                        .width(min: 108, ideal: 118, max: 132)
+                    } rows: {
+                        ForEach(filteredEntries) { entry in
+                            TableRow(entry)
+                                .contextMenu {
+                                    rowContextMenu(for: entry)
+                                }
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65))
+                    )
                 }
             }
         }
@@ -152,57 +200,108 @@ struct LaunchAgentsView: View {
         .reportsActivity(isLoading || isApplying)
     }
 
-    private func agentRow(_ entry: LaunchAgentEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(entry.label).fontWeight(.medium).textSelection(.enabled)
-                Badge(text: entry.domain.localizedTitle, tint: entry.domain == .userAgent ? .blue : .secondary)
-                if entry.hasDuplicateLabel {
-                    Badge(text: L("Duplicate Label"), tint: .orange)
-                }
-                if let pid = entry.runningPID {
-                    Badge(text: L("PID \(String(pid))"), tint: .green)
-                } else if entry.isEffectivelyDisabled {
+    @ViewBuilder
+    private func statusCell(for entry: LaunchAgentEntry) -> some View {
+        HStack(spacing: 4) {
+            if let pid = entry.runningPID {
+                Badge(text: L("PID \(String(pid))"), tint: .green)
+            } else if entry.isStatusVerified {
+                if entry.isEffectivelyDisabled {
                     Badge(text: L("Disabled"), tint: .orange)
+                } else {
+                    Text(L("Enabled"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                if entry.runAtLoad {
-                    Badge(text: L("Run at Login"), tint: .secondary)
-                }
-                if entry.keepAlive {
-                    Badge(text: L("Keep Alive"), tint: .secondary)
-                }
-                if let interval = entry.startIntervalSeconds {
-                    Badge(text: L("Every \(String(interval))s"), tint: .secondary)
-                }
-                Spacer()
-                Button(L("Show in Finder")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
-                }
-                if entry.domain.isManageableWithoutAdmin {
+            } else {
+                Text(L("Unknown"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(
+                        entry.plistDisabled
+                            ? L("Disabled in plist; live launchctl status is unavailable.")
+                            : L("Live launchctl status is unavailable.")
+                    )
+            }
+            if entry.hasDuplicateLabel {
+                Badge(text: L("Duplicate"), tint: .orange)
+                    .help(L("Duplicate Label"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionsCell(for entry: LaunchAgentEntry) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
+            } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.borderless)
+            .help(L("Show in Finder"))
+            .accessibilityLabel(L("Show in Finder"))
+
+            if entry.domain.isManageableWithoutAdmin {
+                if entry.isStatusVerified {
                     Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
                         pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
                     }
+                    .controlSize(.small)
+                    .fixedSize()
                     .disabled(isApplying || isLoading || !entry.canToggle)
                 } else {
-                    Badge(text: L("Read-only"), tint: .secondary)
-                        .help(L("System launch agents and daemons are read-only in OpenToolbox."))
+                    Button(L("Refresh")) { refresh() }
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(isApplying || isLoading)
+                        .help(L("Refresh to verify launchctl status before changing."))
                 }
-            }
-            if let command = entry.commandSummary {
-                Text(command)
-                    .font(.caption.monospaced())
+            } else {
+                Text(L("Read-only"))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
+                    .fixedSize()
+                    .help(L("System launch agents and daemons are read-only in OpenToolbox."))
             }
-            Text(entry.plistURL.path)
-                .font(.caption.monospaced())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for entry: LaunchAgentEntry) -> some View {
+        Button(L("Copy Label")) {
+            Clipboard.copy(entry.label)
+        }
+        if let command = entry.commandSummary {
+            Button(L("Copy Command")) {
+                Clipboard.copy(command)
+            }
+        }
+        Divider()
+        Button(L("Show in Finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
+        }
+        if entry.domain.isManageableWithoutAdmin {
+            if entry.isStatusVerified {
+                Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
+                    pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                }
+                .disabled(isApplying || isLoading || !entry.canToggle)
+            } else {
+                Button(L("Refresh")) { refresh() }
+                    .disabled(isApplying || isLoading)
+            }
+        }
+    }
+
+    private func triggerSummary(for entry: LaunchAgentEntry) -> String {
+        var parts: [String] = []
+        if entry.runAtLoad { parts.append(L("Run at Login")) }
+        if entry.keepAlive { parts.append(L("Keep Alive")) }
+        if let interval = entry.startIntervalSeconds {
+            parts.append(L("Every \(String(interval))s"))
+        }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
     private func refresh(

@@ -111,8 +111,7 @@ struct EjectDisksView: View {
             }
 
             if let statusMessage, failures.isEmpty {
-                Label(statusMessage, systemImage: "checkmark.circle")
-                    .foregroundStyle(.green)
+                StatusMessage(.success, text: statusMessage)
             } else if !failures.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -247,33 +246,36 @@ struct QuarantineHelperView: View {
 
     @State private var files: [FileRow] = []
     @State private var isImporting = false
+    @State private var isTargeted = false
     @State private var isWorking = false
     @State private var importError: String?
 
     var body: some View {
         ToolPage(tool: tool) {
-            Text(L("Removing quarantine bypasses macOS’s first-open checks for downloaded items. Only remove it from items you trust."))
-                .foregroundStyle(.secondary)
+            StatusMessage(
+                .warning,
+                text: L("Removing quarantine bypasses macOS’s first-open checks for downloaded items. Only remove it from items you trust.")
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .warningBanner()
 
-            VStack(spacing: 8) {
-                Label(L("Drop files here"), systemImage: "arrow.down.doc")
-                    .foregroundStyle(.secondary)
-                Button(L("Choose Files…")) { isImporting = true }
-                    .disabled(isWorking)
-            }
-            .frame(maxWidth: .infinity, minHeight: 90)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                    .foregroundStyle(.secondary)
+            DropZone(isEmpty: true, isTargeted: isTargeted, minHeight: 96) {
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.title)
+                        .foregroundStyle(.tertiary)
+                    Text(L("Drop files here"))
+                        .foregroundStyle(.secondary)
+                    Button(L("Choose Files…")) { isImporting = true }
+                        .disabled(isWorking)
+                }
             }
             .dropDestination(for: URL.self) { urls, _ in
                 let fileURLs = urls.filter { $0.isFileURL }
                 guard !fileURLs.isEmpty, !isWorking else { return false }
                 inspect(fileURLs)
                 return true
-            }
+            } isTargeted: { isTargeted = $0 }
 
             if let importError {
                 ErrorMessage(text: importError)
@@ -336,17 +338,7 @@ struct QuarantineHelperView: View {
             switch row.status {
             case .present(let record)?:
                 if let record {
-                    let agent = record.agentName ?? L("Unavailable")
-                    let date = record.date?.formatted(date: .abbreviated, time: .shortened) ?? L("Unavailable")
-                    let flags = String(record.flags, radix: 16, uppercase: true)
-                    MacUtilityMetrics(rows: [(L("Agent"), agent), (L("Date added"), date), (L("Flags"), "0x" + flags)])
-                    if let eventID = record.eventID {
-                        HStack {
-                            Text(L("Event ID")).foregroundStyle(.secondary)
-                            Text(eventID).textSelection(.enabled)
-                            InlineCopyButton(text: eventID)
-                        }
-                    }
+                    MetricsGrid(items: quarantineRows(for: record))
                 } else {
                     Text(L("The quarantine attribute has an unrecognized format.")).foregroundStyle(.secondary)
                 }
@@ -354,6 +346,22 @@ struct QuarantineHelperView: View {
                 EmptyView()
             }
         }
+        .surfaceCard()
+    }
+
+    private func quarantineRows(for record: QuarantineRecord) -> [MetricsGrid.Row] {
+        let agent = record.agentName ?? L("Unavailable")
+        let date = record.date?.formatted(date: .abbreviated, time: .shortened) ?? L("Unavailable")
+        let flags = String(record.flags, radix: 16, uppercase: true)
+        var rows: [MetricsGrid.Row] = [
+            .init(id: 0, label: L("Agent"), value: agent),
+            .init(id: 1, label: L("Date added"), value: date),
+            .init(id: 2, label: L("Flags"), value: "0x" + flags, monospaced: true),
+        ]
+        if let eventID = record.eventID {
+            rows.append(.init(id: 3, label: L("Event ID"), value: eventID, copyValue: eventID, monospaced: true))
+        }
+        return rows
     }
 
     private func inspect(_ urls: [URL]) {

@@ -188,29 +188,23 @@ struct MarkdownToPDFView: View {
                 CodeEditor(text: $markdown)
                     .frame(minHeight: 240)
             } else {
-                FileDropList(files: $files, allowedTypes: markdownTypes, prompt: L("Drop Markdown (.md) files here"))
-            }
-
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) {
-                        task?.cancel()
-                        renderer.cancel()
-                    }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(L("Save as PDF"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(sourceMode == .text ? markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : files.isEmpty)
-                }
-                Spacer()
-                if let savedSingle {
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([savedSingle]) }
-                }
+                FileDropList(files: $files, allowedTypes: markdownTypes, prompt: L("Drop Markdown files"), showsCount: true)
             }
 
             if let failure { ErrorMessage(text: failure) }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: L("Save as PDF"),
+                disabled: sourceMode == .text ? markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : files.isEmpty,
+                savedURLs: savedSingle.map { [$0] } ?? [],
+                onRun: run,
+                onStop: {
+                    task?.cancel()
+                    renderer.cancel()
+                }
+            )
         }
         .onDisappear {
             task?.cancel()
@@ -279,9 +273,9 @@ struct OfficeToPDFView: View {
 
         var prompt: String {
             switch self {
-            case .word: L("Drop Word documents (.docx, .doc, .odt, .rtf) here")
-            case .powerpoint: L("Drop PowerPoint presentations (.pptx, .ppt) here")
-            case .excel: L("Drop Excel spreadsheets (.xlsx, .xls) here")
+            case .word: L("Drop Word documents")
+            case .powerpoint: L("Drop PowerPoint presentations")
+            case .excel: L("Drop Excel spreadsheets")
             }
         }
 
@@ -323,36 +317,32 @@ struct OfficeToPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: allowedTypes, prompt: kind.prompt)
-            Form {
+            OptionsGroup {
                 Picker(L("Pages"), selection: $layout) {
                     Text(verbatim: "A4").tag(PDFOutputLayout.a4)
                     Text(L("US Letter")).tag(PDFOutputLayout.letter)
                     Text(L("One long page")).tag(PDFOutputLayout.singlePage)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 420, maxHeight: 80)
-
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) {
-                        task?.cancel()
-                        renderer.cancel()
-                    }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(L("Convert \(files.count) Files to PDF"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(files.isEmpty)
-                }
-                Spacer()
-                Text(L("Uses macOS Quick Look offline · layout may differ from Microsoft Office"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            Text(L("Layout may differ from Microsoft Office."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: files.isEmpty
+                    ? L("Convert to PDF")
+                    : (files.count == 1 ? L("Convert 1 File to PDF") : L("Convert \(files.count) Files to PDF")),
+                disabled: files.isEmpty,
+                onRun: run,
+                onStop: {
+                    task?.cancel()
+                    renderer.cancel()
+                }
+            )
         }
         .onDisappear {
             task?.cancel()
@@ -417,13 +407,13 @@ struct ConvertDocumentsView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(
                 files: $files,
                 allowedTypes: allowedTypes,
                 prompt: L("Drop DOCX, DOC, RTF, HTML, ODT, TXT, or Markdown files here")
             )
-            Form {
+            OptionsGroup {
                 Picker(L("Convert to"), selection: $target) {
                     ForEach(DocumentTargetFormat.allCases) { format in
                         Text(format.displayName).tag(format)
@@ -437,27 +427,20 @@ struct ConvertDocumentsView: View {
                     }
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 460, maxHeight: target == .pdf ? 130 : 80)
-
-            HStack {
-                if isWorking {
-                    Button(L("Stop")) {
-                        task?.cancel()
-                        renderer.cancel()
-                    }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(L("Convert \(files.count) Documents"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(files.isEmpty)
-                }
-                Spacer()
-                Text(L("Saved to \(model.outputBaseDirectory.lastPathComponent) · originals are not changed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                buttonTitle: files.isEmpty
+                    ? L("Convert Documents")
+                    : (files.count == 1 ? L("Convert 1 Document") : L("Convert \(files.count) Documents")),
+                disabled: files.isEmpty,
+                onRun: run,
+                onStop: {
+                    task?.cancel()
+                    renderer.cancel()
+                }
+            )
         }
         .onDisappear {
             task?.cancel()

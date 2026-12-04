@@ -53,8 +53,7 @@ struct DiffCheckerView: View {
                     if current.lines.isEmpty {
                         EmptyView()
                     } else if current.summary.isIdentical {
-                        Label(L("No differences"), systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                        StatusMessage(.success, text: L("No differences"))
                     } else {
                         Text(L("+\(current.summary.added) added, −\(current.summary.removed) removed"))
                             .foregroundStyle(.secondary)
@@ -75,8 +74,8 @@ struct DiffCheckerView: View {
                 }
             }
             .opacity(current == nil ? 0.45 : 1)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: UITokens.cornerRadius).strokeBorder(Color(nsColor: .separatorColor)))
         }
         .task(id: input) {
             guard await debounce() else { return }
@@ -217,8 +216,8 @@ struct RegexTesterView: View {
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                             .padding(10)
                     }
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: UITokens.cornerRadius))
+                    .overlay(RoundedRectangle(cornerRadius: UITokens.cornerRadius).strokeBorder(Color(nsColor: .separatorColor)))
                 }
             }
 

@@ -65,8 +65,6 @@ struct SoftwareUpdateView: View {
         case .downloading(let update, let fraction):
             Text(L("Downloading OpenToolbox \(update.version.description)…")).font(.headline)
             ProgressView(value: fraction)
-            Text(L("The download is checked against its published SHA-256 checksum and code signature."))
-                .font(.callout).foregroundStyle(.secondary)
             buttons { Button(L("Cancel")) { updates.cancel() } }
         case .ready(let prepared):
             Text(L("OpenToolbox \(prepared.version.description) is ready to install.")).font(.headline)

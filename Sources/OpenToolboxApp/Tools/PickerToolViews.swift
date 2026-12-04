@@ -26,16 +26,20 @@ struct ColorPickerView: View {
                         .frame(width: 140)
                         .onSubmit(applyHex)
                 }
-                Form {
-                    formatRow(L("Hex"), color.hex)
-                    formatRow(L("RGB"), color.rgb)
-                    formatRow(L("HSL"), color.hsl)
-                    formatRow(L("HSB"), color.hsb)
-                    formatRow(verbatim: "SwiftUI", color.swiftUI)
-                    formatRow(verbatim: "AppKit", color.appKit)
-                }
-                .formStyle(.grouped)
-                .frame(maxWidth: 560, maxHeight: 300)
+                MetricsGrid(
+                    rows: [
+                        (L("Hex"), color.hex),
+                        (L("RGB"), color.rgb),
+                        (L("HSL"), color.hsl),
+                        (L("HSB"), color.hsb),
+                        ("SwiftUI", color.swiftUI),
+                        ("AppKit", color.appKit),
+                    ],
+                    copyable: true,
+                    monospaced: true
+                )
+                .surfaceCard(padding: 14)
+                .frame(maxWidth: 560)
             }
             if !history.isEmpty {
                 Pane(L("Recent")) {
@@ -55,23 +59,6 @@ struct ColorPickerView: View {
                     }
                 }
             }
-        }
-    }
-
-    private func formatRow(_ title: String, _ value: String) -> some View {
-        LabeledContent(title) { copyableValue(value) }
-    }
-
-    private func formatRow(verbatim title: String, _ value: String) -> some View {
-        LabeledContent { copyableValue(value) } label: { Text(verbatim: title) }
-    }
-
-    private func copyableValue(_ value: String) -> some View {
-        HStack {
-            Text(value).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
-            Button(L("Copy"), systemImage: "doc.on.doc") { Clipboard.copy(value) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
         }
     }
 
@@ -148,36 +135,22 @@ struct CoordinatePickerView: View {
             .frame(minHeight: 260)
 
             if let coordinate {
-                Form {
-                    row(L("Latitude, longitude"), coordinate.decimal)
-                    row(L("Latitude"), coordinate.latitudeText)
-                    row(L("Longitude"), coordinate.longitudeText)
-                    row(L("Degrees, minutes, seconds"), coordinate.degreesMinutesSeconds)
-                    row(verbatim: "GeoJSON", coordinate.geoJSON)
-                }
-                .formStyle(.grouped)
-                .frame(maxHeight: 250)
+                MetricsGrid(
+                    rows: [
+                        (L("Latitude, longitude"), coordinate.decimal),
+                        (L("Latitude"), coordinate.latitudeText),
+                        (L("Longitude"), coordinate.longitudeText),
+                        (L("Degrees, minutes, seconds"), coordinate.degreesMinutesSeconds),
+                        ("GeoJSON", coordinate.geoJSON),
+                    ],
+                    copyable: true,
+                    monospaced: true
+                )
+                .surfaceCard(padding: 14)
             } else {
                 Text(L("Click the map to drop a pin."))
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func row(_ title: String, _ value: String) -> some View {
-        LabeledContent(title) { copyable(value) }
-    }
-
-    private func row(verbatim title: String, _ value: String) -> some View {
-        LabeledContent { copyable(value) } label: { Text(verbatim: title) }
-    }
-
-    private func copyable(_ value: String) -> some View {
-        HStack {
-            Text(value).font(.body.monospaced()).textSelection(.enabled)
-            Button(L("Copy"), systemImage: "doc.on.doc") { Clipboard.copy(value) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
         }
     }
 

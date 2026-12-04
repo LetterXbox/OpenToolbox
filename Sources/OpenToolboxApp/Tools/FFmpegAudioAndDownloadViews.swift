@@ -47,76 +47,16 @@ struct MediaInfoView: View {
             if let failure { ErrorMessage(text: failure) }
             if let info {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        GroupBox(L("Container")) {
-                            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                                GridRow {
-                                    Text(L("Format")).foregroundStyle(.secondary)
-                                    Text(info.formatLongName)
-                                }
-                                if let duration = info.durationSeconds {
-                                    GridRow {
-                                        Text(L("Duration")).foregroundStyle(.secondary)
-                                        Text(MediaTime.format(duration)).monospacedDigit()
-                                    }
-                                }
-                                if let size = info.sizeBytes {
-                                    GridRow {
-                                        Text(L("Size")).foregroundStyle(.secondary)
-                                        Text(size.formatted(.byteCount(style: .file))).monospacedDigit()
-                                    }
-                                }
-                                if let bitRate = info.bitRate {
-                                    GridRow {
-                                        Text(L("Bitrate")).foregroundStyle(.secondary)
-                                        Text("\(bitRate / 1_000) kbps").monospacedDigit()
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(6)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Pane(L("Container")) {
+                            MetricsGrid(rows: containerRows(info))
+                                .surfaceCard()
                         }
 
                         ForEach(info.streams) { stream in
-                            GroupBox(L("Stream #\(stream.id) · \(stream.codecType.capitalized)")) {
-                                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                                    GridRow {
-                                        Text(L("Codec")).foregroundStyle(.secondary)
-                                        Text(stream.codecName)
-                                    }
-                                    if let w = stream.width, let h = stream.height {
-                                        GridRow {
-                                            Text(L("Dimensions")).foregroundStyle(.secondary)
-                                            Text("\(w) × \(h)").monospacedDigit()
-                                        }
-                                    }
-                                    if let fps = stream.frameRate {
-                                        GridRow {
-                                            Text(L("Frame rate")).foregroundStyle(.secondary)
-                                            Text(fps)
-                                        }
-                                    }
-                                    if let sr = stream.sampleRate {
-                                        GridRow {
-                                            Text(L("Sample rate")).foregroundStyle(.secondary)
-                                            Text("\(sr) Hz").monospacedDigit()
-                                        }
-                                    }
-                                    if let ch = stream.channels {
-                                        GridRow {
-                                            Text(L("Channels")).foregroundStyle(.secondary)
-                                            Text("\(ch)").monospacedDigit()
-                                        }
-                                    }
-                                    if let lang = stream.language {
-                                        GridRow {
-                                            Text(L("Language")).foregroundStyle(.secondary)
-                                            Text(lang)
-                                        }
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(6)
+                            Pane(L("Stream #\(stream.id) · \(stream.codecType.capitalized)")) {
+                                MetricsGrid(rows: streamRows(stream))
+                                    .surfaceCard()
                             }
                         }
 
@@ -138,6 +78,41 @@ struct MediaInfoView: View {
             isLoading = false
         }
         .reportsActivity(isLoading)
+    }
+
+    private func containerRows(_ info: MediaProbeInfo) -> [(String, String?)] {
+        var rows: [(String, String?)] = [(L("Format"), info.formatLongName)]
+        if let duration = info.durationSeconds {
+            rows.append((L("Duration"), MediaTime.format(duration)))
+        }
+        if let size = info.sizeBytes {
+            rows.append((L("Size"), size.formatted(.byteCount(style: .file))))
+        }
+        if let bitRate = info.bitRate {
+            rows.append((L("Bitrate"), L("\((bitRate / 1_000).formatted()) kbps")))
+        }
+        return rows
+    }
+
+    private func streamRows(_ stream: MediaStreamInfo) -> [(String, String?)] {
+        var rows: [(String, String?)] = [(L("Codec"), stream.codecName)]
+        if let w = stream.width, let h = stream.height {
+            rows.append((L("Dimensions"), L("\(w.formatted()) × \(h.formatted())")))
+        }
+        if let fps = stream.frameRate {
+            rows.append((L("Frame rate"), fps))
+        }
+        if let sr = stream.sampleRate {
+            let formatted = Int(sr)?.formatted() ?? sr
+            rows.append((L("Sample rate"), L("\(formatted) Hz")))
+        }
+        if let ch = stream.channels {
+            rows.append((L("Channels"), ch.formatted()))
+        }
+        if let lang = stream.language {
+            rows.append((L("Language"), lang))
+        }
+        return rows
     }
 
     private func inspect() {
@@ -185,9 +160,9 @@ struct ConvertAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: audioOnlyTypes, prompt: L("Drop audio files here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true) {
+            FileDropList(files: $files, allowedTypes: audioOnlyTypes)
+            OptionsGroup {
                 Picker(L("Format"), selection: $format) {
                     ForEach(AudioOutputFormat.allCases) { item in
                         Text(verbatim: item.fileExtension.uppercased()).tag(item)
@@ -208,18 +183,18 @@ struct ConvertAudioView: View {
                     Text(verbatim: "48 kHz").tag(48_000)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: format.isLossy ? 170 : 130)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Convert \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert Files")
+                    : (files.count == 1 ? L("Convert 1 File") : L("Convert \(files.count) Files")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -281,9 +256,9 @@ struct ExtractAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: videoOnlyTypes, prompt: L("Drop videos to extract audio from"))
-            Form {
+        ToolPage(tool: tool, scrollable: true) {
+            FileDropList(files: $files, allowedTypes: videoOnlyTypes, showsCount: true)
+            OptionsGroup {
                 Picker(L("Audio format"), selection: $format) {
                     ForEach(AudioOutputFormat.allCases) { item in
                         Text(verbatim: item.fileExtension.uppercased()).tag(item)
@@ -298,10 +273,9 @@ struct ExtractAudioView: View {
                     }
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: format.isLossy ? 130 : 80)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
                 buttonTitle: L("Extract Audio"),
@@ -309,7 +283,6 @@ struct ExtractAudioView: View {
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -369,9 +342,9 @@ struct CleanAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: mediaTypes, prompt: L("Drop audio or video files here"))
-            Form {
+        ToolPage(tool: tool, scrollable: true) {
+            FileDropList(files: $files, allowedTypes: mediaTypes, prompt: L("Drop audio or video files"))
+            OptionsGroup {
                 Toggle(L("Reduce background noise"), isOn: $options.reduceNoise)
                 Toggle(L("Remove low rumble (80 Hz high-pass)"), isOn: $options.removeRumble)
                 Toggle(L("Tame harsh highs (12 kHz low-pass)"), isOn: $options.tameHarshHighs)
@@ -383,18 +356,18 @@ struct CleanAudioView: View {
                     Text(verbatim: "FLAC").tag(AudioOutputFormat.flac)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 230)
-
-            actionBar(
+            FileResultsView(results: results)
+        } footer: {
+            ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Clean Up \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Clean Up Files")
+                    : (files.count == 1 ? L("Clean Up 1 File") : L("Clean Up \(files.count) Files")),
                 disabled: files.isEmpty || options.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
             )
-            FileResultsView(results: results)
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)
@@ -459,12 +432,12 @@ struct DownloadVideoView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
+        ToolPage(tool: tool, scrollable: true) {
             TextField(L("Video URL"), text: $urlString, prompt: Text(verbatim: "https://…"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(run)
 
-            Form {
+            OptionsGroup {
                 Picker(L("Format"), selection: $quality) {
                     Text(L("Best quality (MP4)")).tag(VideoDownloadQuality.best)
                     Text(L("Up to 1080p (MP4)")).tag(VideoDownloadQuality.p1080)
@@ -472,39 +445,23 @@ struct DownloadVideoView: View {
                     Text(L("Audio only (M4A)")).tag(VideoDownloadQuality.audioM4A)
                     Text(L("Audio only (MP3)")).tag(VideoDownloadQuality.audioMP3)
                 }
-                Toggle(L("Also download English subtitles when available"), isOn: $includeSubtitles)
-            }
-            .formStyle(.grouped)
-            .frame(maxWidth: 480, maxHeight: 130)
-
-            HStack(spacing: 12) {
-                if isWorking {
-                    Button(L("Stop")) { task?.cancel() }
-                    if progress > 0 {
-                        ProgressView(value: progress).frame(width: 180)
-                        Text(progress.formatted(.percent.precision(.fractionLength(0))))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-                } else {
-                    Button(L("Download"), action: run)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!isValidURL)
-                }
-                Spacer()
-                if !savedURLs.isEmpty, !isWorking {
-                    Label(L("Saved \(savedURLs.count) file(s)"), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting(savedURLs) }
-                }
+                Toggle(L("English subtitles"), isOn: $includeSubtitles)
             }
 
-            if let failure { ErrorMessage(text: failure) }
-            Text(L("Connects to the website you enter using yt-dlp and saves the media to \(model.outputBaseDirectory.lastPathComponent)."))
+            Text(L("Downloads from the site you enter with yt-dlp."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            if let failure { ErrorMessage(text: failure) }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorking,
+                progress: progress,
+                buttonTitle: L("Download"),
+                disabled: !isValidURL,
+                savedURLs: savedURLs,
+                onRun: run,
+                onStop: { task?.cancel() }
+            )
         }
         .onDisappear { task?.cancel() }
         .reportsActivity(isWorking)

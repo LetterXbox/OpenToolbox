@@ -52,8 +52,7 @@ struct StatTile: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .surfaceCard(padding: 12)
     }
 }
 
@@ -187,7 +186,7 @@ struct PasswordGeneratorView: View {
             Pane(L("Passwords")) {
                 HStack {
                     Button(L("Generate"), action: generate)
-                        .keyboardShortcut(.return, modifiers: .command)
+                        .primaryRunShortcut()
                         .buttonStyle(.borderedProminent)
                     CopyButton(text: passwords.joined(separator: "\n"), label: L("Copy All"))
                 }
@@ -203,9 +202,6 @@ struct PasswordGeneratorView: View {
                 }
                 .listStyle(.bordered)
             }
-            Text(L("Passwords are generated on this Mac with the system's secure random number generator and are never stored."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
         .onAppear(perform: generate)
         .onChange(of: options) { generate() }

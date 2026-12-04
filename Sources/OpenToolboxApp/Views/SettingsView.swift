@@ -22,39 +22,51 @@ struct SettingsView: View {
     var body: some View {
         Form {
             GeneralSettingsSection(model: model, loginItem: model.loginItem)
-            Section(L("Output")) {
+
+            Section {
                 LabeledContent(L("Save results to")) {
-                    Text(model.outputBaseDirectory.path)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                    HStack(spacing: 8) {
+                        Text(model.outputBaseDirectory.path)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .foregroundStyle(.secondary)
+                        Button(L("Choose…"), action: chooseOutputDirectory)
+                            .fixedSize()
+                        Button(L("Use Default")) { model.setOutputBaseDirectory(nil) }
+                            .fixedSize()
+                    }
                 }
+            } header: {
+                Text(L("Output"))
+            } footer: {
                 Text(L("File tools never overwrite originals. Each run is saved in a dated subfolder."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Button(L("Choose…"), action: chooseOutputDirectory)
-                    Button(L("Use Default")) { model.setOutputBaseDirectory(nil) }
-                }
             }
-            Section(L("Engines")) {
-                if let root = model.engines.rootDirectory {
+
+            if let root = model.engines.rootDirectory {
+                Section(L("Engines")) {
                     LabeledContent(L("Location")) {
                         Text(root.path)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Text(L("OpenToolbox stays offline unless you start a download or another network action yourself, or turn on automatic update checks."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
+
+            Section {
+                LabeledContent(L("Network"), value: L("Offline by default"))
+            } header: {
+                Text(L("Privacy"))
+            } footer: {
+                Text(L("OpenToolbox stays offline unless you start a download or network action, or turn on automatic update checks."))
+            }
+
             UpdateSettingsSection(updates: updates)
         }
         .formStyle(.grouped)
-        .frame(minWidth: 460, idealWidth: 560, maxWidth: .infinity, minHeight: 320, idealHeight: 640, maxHeight: .infinity)
-        .padding()
+        .frame(minWidth: 500, idealWidth: 600, maxWidth: .infinity, minHeight: 420, idealHeight: 680, maxHeight: .infinity)
     }
 
     private func chooseOutputDirectory() {
@@ -75,16 +87,11 @@ private struct GeneralSettingsSection: View {
     let loginItem: LoginItem
 
     var body: some View {
-        Section(L("General")) {
+        Section {
             Toggle(L("Show OpenToolbox in the menu bar"), isOn: $model.showsMenuBarExtra)
-            Text(L("While the menu bar icon is shown, closing the last window keeps OpenToolbox running there."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
             Toggle(L("Open Quick Open from any app with \(GlobalHotKey.quickOpenLabel)"), isOn: $model.usesQuickOpenHotKey)
             if model.hotKeyUnavailable {
-                Text(L("\(GlobalHotKey.quickOpenLabel) is already used by another app."))
-                    .font(.callout)
-                    .foregroundStyle(.red)
+                ErrorMessage(text: L("\(GlobalHotKey.quickOpenLabel) is already used by another app."))
             }
             Toggle(
                 L("Open OpenToolbox when you log in"),
@@ -100,12 +107,17 @@ private struct GeneralSettingsSection: View {
                     Text(L("Allow OpenToolbox in System Settings → General → Login Items."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                    Spacer()
                     Button(L("Open Login Items")) { loginItem.openSystemSettings() }
                 }
             }
             if let error = loginItem.error {
-                Text(error).font(.callout).foregroundStyle(.red)
+                ErrorMessage(text: error)
             }
+        } header: {
+            Text(L("General"))
+        } footer: {
+            Text(L("When the menu bar icon is shown, closing the last window keeps OpenToolbox running there."))
         }
         .onAppear { loginItem.refresh() }
     }
@@ -115,36 +127,35 @@ private struct UpdateSettingsSection: View {
     @Bindable var updates: UpdateCenter
 
     var body: some View {
-        Section(L("Updates")) {
+        Section {
             Toggle(L("Check for updates automatically"), isOn: $updates.checksAutomatically)
                 .disabled(!updates.canCheck)
             Toggle(L("Download and install updates automatically"), isOn: $updates.installsAutomatically)
                 .disabled(!updates.checksAutomatically || !updates.canInstall)
-            Text(L("When on, OpenToolbox asks GitHub once a day for the latest release. Nothing about you or your files is sent. Downloaded updates are checked against their published SHA-256 checksum and code signature, and install when you restart or quit."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
             Toggle(L("Include test builds"), isOn: $updates.receivesTestBuilds)
                 .disabled(!updates.canCheck)
-            Text(L("Test builds are pre-releases for trying new features early, and may have more bugs. When the stable release they lead to comes out, OpenToolbox updates to it. Turning this off doesn't return you to an older stable version."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
             if let reason = updates.unsupportedReason {
                 Text(reason)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             LabeledContent(L("Last checked")) {
-                if let lastChecked = updates.lastChecked {
-                    Text(lastChecked, format: .dateTime)
-                } else {
-                    Text(L("Never"))
+                HStack(spacing: 12) {
+                    if let lastChecked = updates.lastChecked {
+                        Text(lastChecked, format: .dateTime)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(L("Never"))
+                            .foregroundStyle(.secondary)
+                    }
+                    CheckForUpdatesButton(updates: updates)
+                        .disabled(!updates.canCheck || updates.isBusy)
                 }
             }
-            HStack {
-                Spacer()
-                CheckForUpdatesButton(updates: updates)
-                    .disabled(!updates.canCheck || updates.isBusy)
-            }
+        } header: {
+            Text(L("Updates"))
+        } footer: {
+            Text(L("When automatic checks are on, OpenToolbox checks GitHub daily without sending personal data; updates are verified by checksum and signature and install on restart or quit. Test builds are pre-releases and turning them off does not downgrade."))
         }
     }
 }

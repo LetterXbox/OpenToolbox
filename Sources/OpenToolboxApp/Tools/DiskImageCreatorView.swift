@@ -30,41 +30,38 @@ struct DiskImageCreatorView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool) {
-            HStack(spacing: 12) {
-                if let sourceFolder {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: sourceFolder.path))
-                        .resizable()
-                        .frame(width: 40, height: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sourceFolder.lastPathComponent).font(.headline)
-                        Text(sourceFolder.path)
-                            .font(.caption.monospaced())
+        ToolPage(tool: tool, scrollable: true) {
+            DropZone(isEmpty: sourceFolder == nil, isTargeted: isTargeted) {
+                HStack(spacing: 12) {
+                    if let sourceFolder {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: sourceFolder.path))
+                            .resizable()
+                            .frame(width: 36, height: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sourceFolder.lastPathComponent).font(.headline)
+                            Text(sourceFolder.path)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    } else {
+                        Image(systemName: "folder.badge.plus").font(.title).foregroundStyle(.tertiary)
+                        Text(L("Drop a folder"))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
-                } else {
-                    Image(systemName: "folder.badge.plus").font(.title2).foregroundStyle(.secondary)
-                    Text(L("Drop a folder to package into a .dmg disk image"))
-                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Choose Folder…"), action: chooseFolder)
+                        .disabled(isCreating)
                 }
-                Spacer()
-                Button(L("Choose Folder…"), action: chooseFolder)
-                    .disabled(isCreating)
             }
-            .padding(12)
-            .background(
-                (isTargeted ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06)),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
             .dropDestination(for: URL.self) { urls, _ in
                 guard let first = urls.first, first.isFileURL, !isCreating else { return false }
                 selectFolder(first)
                 return true
             } isTargeted: { isTargeted = $0 }
 
-            Form {
+            OptionsGroup {
                 TextField(L("Volume name"), text: $volumeName)
                 Picker(L("Format"), selection: $format) {
                     ForEach(DiskImageFormat.allCases) { option in
@@ -77,39 +74,25 @@ struct DiskImageCreatorView: View {
                     SecureField(L("Confirm password"), text: $confirmPassphrase)
                 }
             }
-            .formStyle(.grouped)
             .disabled(isCreating)
-            .frame(maxWidth: 560, maxHeight: encrypt ? 260 : 180)
 
             if encrypt && !passphrase.isEmpty && !confirmPassphrase.isEmpty && passphrase != confirmPassphrase {
                 ErrorMessage(text: L("Passwords do not match."))
             }
 
-            HStack {
-                Button(L("Create Disk Image")) { createImage() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canCreate)
-
-                if isCreating {
-                    Button(L("Cancel")) { createTask?.cancel() }
-                    ProgressView().controlSize(.small)
-                }
-            }
-
             if let error {
                 ErrorMessage(text: error)
             }
-
-            if let createdURL {
-                HStack {
-                    Label(L("Created \(createdURL.lastPathComponent)"), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Spacer()
-                    Button(L("Show in Finder")) {
-                        NSWorkspace.shared.activateFileViewerSelecting([createdURL])
-                    }
-                }
-            }
+        } footer: {
+            ToolActionBar(
+                isWorking: isCreating,
+                buttonTitle: L("Create Disk Image"),
+                disabled: !canCreate,
+                savedURLs: createdURL.map { [$0] } ?? [],
+                savedMessage: createdURL.map { L("Created \($0.lastPathComponent)") },
+                onRun: createImage,
+                onStop: { createTask?.cancel() }
+            )
         }
         .onChange(of: encrypt) {
             if !encrypt {

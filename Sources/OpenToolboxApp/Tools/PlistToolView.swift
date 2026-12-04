@@ -91,7 +91,7 @@ struct PlistToolView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        .surfaceCard()
                     } else {
                         CodeEditor(text: $rawInput)
                     }
@@ -120,11 +120,10 @@ struct PlistToolView: View {
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        .surfaceCard()
                     } else {
-                        CodeOutput(text: displayedOutput, placeholder: L("XML or JSON output appears here"))
+                        CodeOutput(text: displayedOutput, placeholder: L("Output"))
                     }
                 }
                 .padding(.leading, 8)
@@ -173,8 +172,7 @@ struct PlistToolView: View {
                     Spacer()
 
                     if let exportedURL {
-                        Label(L("Saved \(exportedURL.lastPathComponent)"), systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                        StatusMessage(.success, text: L("Saved \(exportedURL.lastPathComponent)"))
                         Button(L("Show in Finder")) {
                             NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
                         }

@@ -36,6 +36,16 @@ struct HiddenSettingsView: View {
         }
     }
 
+    private var effectiveCurrentValue: HiddenSettingValue? {
+        reading?.value ?? setting.defaultValue
+    }
+
+    private var hasUnsavedChange: Bool {
+        guard let draft else { return false }
+        if reading?.hasUnrecognizedValue == true { return true }
+        return draft != effectiveCurrentValue
+    }
+
     var body: some View {
         ToolPage(tool: tool) {
             HSplitView {
@@ -44,7 +54,7 @@ struct HiddenSettingsView: View {
                         .tag(option.id)
                 }
                 .disabled(isApplying)
-                .frame(minWidth: 210, idealWidth: 250, maxWidth: 320)
+                .frame(minWidth: 190, idealWidth: 225, maxWidth: 260)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -60,17 +70,19 @@ struct HiddenSettingsView: View {
                             ])
                             .surfaceCard()
 
-                            OptionsGroup {
-                                editor
-                            }
-                            .disabled(isApplying)
+                            editor
+                                .disabled(isApplying)
 
                             HStack(spacing: 10) {
                                 Button(L("Apply…")) {
                                     if let draft { prepareChange(draft) }
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(isApplying || draft.map { setting.defaultsArguments(for: $0) == nil } != false)
+                                .disabled(
+                                    isApplying
+                                        || !hasUnsavedChange
+                                        || draft.map { setting.defaultsArguments(for: $0) == nil } != false
+                                )
                                 Button(L("Reset to Default…")) { prepareChange(nil) }
                                     .disabled(isApplying || reading?.hasUserOverride != true)
                                 if isApplying {
@@ -86,6 +98,7 @@ struct HiddenSettingsView: View {
                         }
                     }
                     .padding(.leading, 16)
+                    .padding(.top, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)

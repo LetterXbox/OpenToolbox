@@ -22,7 +22,7 @@ struct CropPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.pdf], allowsMultiple: false, prompt: L("Drop a PDF"))
             HStack(alignment: .top, spacing: 20) {
                 OptionsGroup {

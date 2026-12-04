@@ -23,7 +23,7 @@ struct PDFPasswordView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Picker(L("Action"), selection: $mode) {
                 Text(L("Add Password")).tag(Mode.add)
                 Text(L("Remove Password")).tag(Mode.remove)
@@ -61,8 +61,12 @@ struct PDFPasswordView: View {
             ToolActionBar(
                 isWorking: isProcessing,
                 buttonTitle: mode == .add
-                    ? (files.count == 1 ? L("Protect 1 PDF") : L("Protect \(files.count) PDFs"))
-                    : (files.count == 1 ? L("Unlock 1 PDF") : L("Unlock \(files.count) PDFs")),
+                    ? (files.isEmpty
+                        ? L("Protect PDFs")
+                        : (files.count == 1 ? L("Protect 1 PDF") : L("Protect \(files.count) PDFs")))
+                    : (files.isEmpty
+                        ? L("Unlock PDFs")
+                        : (files.count == 1 ? L("Unlock 1 PDF") : L("Unlock \(files.count) PDFs"))),
                 disabled: !canRun,
                 onRun: run
             )

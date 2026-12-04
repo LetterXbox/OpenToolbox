@@ -112,14 +112,14 @@ struct LaunchAgentsView: View {
                             }
                             .padding(.vertical, 2)
                         }
-                        .width(min: 200, ideal: 280)
+                        .width(min: 160, ideal: 220)
 
                         TableColumn(L("Domain")) { entry in
                             Text(entry.domain.localizedTitle)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        .width(min: 95, ideal: 115, max: 140)
+                        .width(min: 86, ideal: 100, max: 118)
 
                         TableColumn(L("Status")) { entry in
                             HStack(spacing: 4) {
@@ -133,11 +133,12 @@ struct LaunchAgentsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 if entry.hasDuplicateLabel {
-                                    Badge(text: L("Duplicate Label"), tint: .orange)
+                                    Badge(text: L("Duplicate"), tint: .orange)
+                                        .help(L("Duplicate Label"))
                                 }
                             }
                         }
-                        .width(min: 80, ideal: 110, max: 180)
+                        .width(min: 76, ideal: 94, max: 140)
 
                         TableColumn(L("Triggers")) { entry in
                             Text(triggerSummary(for: entry))
@@ -145,12 +146,12 @@ struct LaunchAgentsView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                                .help(triggerSummary(for: entry))
                         }
-                        .width(min: 90, ideal: 140)
+                        .width(min: 84, ideal: 115, max: 150)
 
                         TableColumn(L("Actions")) { entry in
-                            HStack(spacing: 6) {
-                                Spacer(minLength: 0)
+                            HStack(spacing: 8) {
                                 Button {
                                     NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
                                 } label: {
@@ -165,16 +166,18 @@ struct LaunchAgentsView: View {
                                         pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
                                     }
                                     .controlSize(.small)
+                                    .fixedSize()
                                     .disabled(isApplying || isLoading || !entry.canToggle)
                                 } else {
                                     Text(L("Read-only"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .fixedSize()
                                         .help(L("System launch agents and daemons are read-only in OpenToolbox."))
                                 }
                             }
                         }
-                        .width(min: 105, ideal: 120, max: 140)
+                        .width(min: 108, ideal: 118, max: 132)
                     } rows: {
                         ForEach(filteredEntries) { entry in
                             TableRow(entry)

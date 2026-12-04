@@ -41,7 +41,7 @@ struct CompressVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             OptionsGroup {
                 Picker(L("Quality"), selection: $quality) {
@@ -65,7 +65,9 @@ struct CompressVideoView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Compress 1 Video") : L("Compress \(files.count) Videos"),
+                buttonTitle: files.isEmpty
+                    ? L("Compress Videos")
+                    : (files.count == 1 ? L("Compress 1 Video") : L("Compress \(files.count) Videos")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -130,7 +132,7 @@ struct ConvertVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             OptionsGroup {
                 Picker(L("Format"), selection: $format) {
@@ -149,7 +151,9 @@ struct ConvertVideoView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Convert 1 Video") : L("Convert \(files.count) Videos"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert Videos")
+                    : (files.count == 1 ? L("Convert 1 Video") : L("Convert \(files.count) Videos")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -214,7 +218,7 @@ struct ResizeVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             OptionsGroup {
                 Picker(L("Resolution"), selection: $preset) {
@@ -235,7 +239,9 @@ struct ResizeVideoView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Resize 1 Video") : L("Resize \(files.count) Videos"),
+                buttonTitle: files.isEmpty
+                    ? L("Resize Videos")
+                    : (files.count == 1 ? L("Resize 1 Video") : L("Resize \(files.count) Videos")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -308,7 +314,7 @@ struct CropRotateVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             OptionsGroup {
                 Picker(L("Crop"), selection: $aspect) {
@@ -341,7 +347,9 @@ struct CropRotateVideoView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Apply to 1 Video") : L("Apply to \(files.count) Videos"),
+                buttonTitle: files.isEmpty
+                    ? L("Apply to Videos")
+                    : (files.count == 1 ? L("Apply to 1 Video") : L("Apply to \(files.count) Videos")),
                 disabled: files.isEmpty || (aspect == .none && rotation == .none && !flipHorizontal && !flipVertical),
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -415,7 +423,7 @@ struct TrimVideoView: View {
     @State private var probeGeneration = 0
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video"))
             OptionsGroup {
                 if let duration {
@@ -518,7 +526,7 @@ struct MergeVideosView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes, prompt: L("Drop two or more videos in order"))
             Toggle(L("Re-encode mismatched clips"), isOn: $reencodeToMatch)
             if let failure { ErrorMessage(text: failure) }
@@ -526,7 +534,7 @@ struct MergeVideosView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: L("Merge \(files.count) Videos"),
+                buttonTitle: files.count < 2 ? L("Merge Videos") : L("Merge \(files.count) Videos"),
                 disabled: files.count < 2,
                 savedURLs: saved.map { [$0] } ?? [],
                 onRun: run,
@@ -577,13 +585,15 @@ struct MuteVideoView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             FileResultsView(results: results)
         } footer: {
             ToolActionBar(
                 isWorking: isWorking,
-                buttonTitle: files.count == 1 ? L("Mute 1 Video") : L("Mute \(files.count) Videos"),
+                buttonTitle: files.isEmpty
+                    ? L("Mute Videos")
+                    : (files.count == 1 ? L("Mute 1 Video") : L("Mute \(files.count) Videos")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -633,7 +643,7 @@ struct ReplaceAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             HStack(alignment: .top, spacing: 14) {
                 Pane(L("Video")) {
                     FileDropList(files: $videos, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop video"))
@@ -709,7 +719,7 @@ struct ChangeVideoSpeedView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes)
             OptionsGroup {
                 LabeledContent(L("Speed")) {
@@ -794,7 +804,7 @@ struct VideoToGIFView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop a video"))
             OptionsGroup {
                 Stepper(L("Frame rate: \(fps) fps"), value: $fps, in: 1...30)
@@ -874,7 +884,7 @@ struct BurnSubtitlesView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             HStack(alignment: .top, spacing: 14) {
                 Pane(L("Video")) {
                     FileDropList(files: $videos, allowedTypes: videoTypes, allowsMultiple: false, prompt: L("Drop video"))

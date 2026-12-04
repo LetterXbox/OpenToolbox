@@ -200,10 +200,7 @@ struct LocalNetworkView: View {
                     .width(min: 80, ideal: 110)
 
                     TableColumn(L("Copy")) { service in
-                        HStack {
-                            Spacer(minLength: 0)
-                            InlineCopyButton(text: "\(service.name).\(service.type).\(service.domain)")
-                        }
+                        InlineCopyButton(text: "\(service.name).\(service.type).\(service.domain)")
                     }
                     .width(44)
                 } rows: {

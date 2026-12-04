@@ -159,7 +159,7 @@ struct ConvertAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: audioOnlyTypes)
             OptionsGroup {
                 Picker(L("Format"), selection: $format) {
@@ -187,7 +187,9 @@ struct ConvertAudioView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Convert 1 File") : L("Convert \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert Files")
+                    : (files.count == 1 ? L("Convert 1 File") : L("Convert \(files.count) Files")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -253,7 +255,7 @@ struct ExtractAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: videoOnlyTypes)
             OptionsGroup {
                 Picker(L("Audio format"), selection: $format) {
@@ -339,7 +341,7 @@ struct CleanAudioView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: mediaTypes, prompt: L("Drop audio or video files"))
             OptionsGroup {
                 Toggle(L("Reduce background noise"), isOn: $options.reduceNoise)
@@ -358,7 +360,9 @@ struct CleanAudioView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progress: progress,
-                buttonTitle: files.count == 1 ? L("Clean Up 1 File") : L("Clean Up \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Clean Up Files")
+                    : (files.count == 1 ? L("Clean Up 1 File") : L("Clean Up \(files.count) Files")),
                 disabled: files.isEmpty || options.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }
@@ -427,7 +431,7 @@ struct DownloadVideoView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             TextField(L("Video URL"), text: $urlString, prompt: Text(verbatim: "https://…"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(run)

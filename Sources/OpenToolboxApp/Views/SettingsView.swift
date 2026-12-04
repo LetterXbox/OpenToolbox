@@ -32,7 +32,9 @@ struct SettingsView: View {
                             .textSelection(.enabled)
                             .foregroundStyle(.secondary)
                         Button(L("Choose…"), action: chooseOutputDirectory)
+                            .fixedSize()
                         Button(L("Use Default")) { model.setOutputBaseDirectory(nil) }
+                            .fixedSize()
                     }
                 }
             } header: {
@@ -64,7 +66,7 @@ struct SettingsView: View {
             UpdateSettingsSection(updates: updates)
         }
         .formStyle(.grouped)
-        .frame(minWidth: 480, idealWidth: 580, maxWidth: .infinity, minHeight: 360, idealHeight: 620, maxHeight: .infinity)
+        .frame(minWidth: 500, idealWidth: 600, maxWidth: .infinity, minHeight: 420, idealHeight: 680, maxHeight: .infinity)
     }
 
     private func chooseOutputDirectory() {
@@ -153,10 +155,7 @@ private struct UpdateSettingsSection: View {
         } header: {
             Text(L("Updates"))
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("Asks GitHub once a day for the latest release; nothing about you or your files is sent. Updates are verified by checksum and code signature and install when you restart or quit."))
-                Text(L("Test builds are pre-releases that may have more bugs. Turning this off doesn't return you to an older stable version."))
-            }
+            Text(L("Checks GitHub daily without sending personal data; updates are verified by checksum and signature and install on restart or quit. Test builds are pre-releases and turning them off does not downgrade."))
         }
     }
 }

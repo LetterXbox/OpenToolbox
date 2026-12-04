@@ -30,7 +30,7 @@ struct DiskImageCreatorView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             DropZone(isEmpty: sourceFolder == nil, isTargeted: isTargeted) {
                 HStack(spacing: 12) {
                     if let sourceFolder {

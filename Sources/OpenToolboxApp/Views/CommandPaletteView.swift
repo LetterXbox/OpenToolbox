@@ -100,7 +100,7 @@ struct CommandPaletteView: View {
                             }
                             .padding(6)
                         }
-                        .frame(maxHeight: 340)
+                        .frame(height: min(CGFloat(entries.count) * 34 + 12, 340))
                         .onChange(of: highlighted) { _, newValue in
                             if entries.indices.contains(newValue) {
                                 proxy.scrollTo(entries[newValue].id)

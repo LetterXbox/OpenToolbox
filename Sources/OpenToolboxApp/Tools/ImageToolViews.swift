@@ -38,7 +38,7 @@ struct ImageConvertView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image])
             OptionsGroup {
                 Picker(L("Format"), selection: $format) {
@@ -71,12 +71,26 @@ struct ImageConvertView: View {
                         Text(L("\(Int(percent))%")).monospacedDigit()
                     }
                 case .longEdge:
-                    TextField(L("Pixels"), value: $longEdge, format: .number)
+                    LabeledContent(L("Longest edge")) {
+                        HStack(spacing: 6) {
+                            TextField(L("Pixels"), value: $longEdge, format: .number)
+                                .labelsHidden()
+                                .frame(width: 90)
+                            Text(verbatim: "px").foregroundStyle(.secondary)
+                        }
+                    }
                 case .fit:
-                    HStack {
-                        TextField(L("Width"), value: $fitWidth, format: .number)
-                        Text(verbatim: "×")
-                        TextField(L("Height"), value: $fitHeight, format: .number)
+                    LabeledContent(L("Dimensions")) {
+                        HStack(spacing: 6) {
+                            TextField(L("Width"), value: $fitWidth, format: .number)
+                                .labelsHidden()
+                                .frame(width: 80)
+                            Text(verbatim: "×").foregroundStyle(.secondary)
+                            TextField(L("Height"), value: $fitHeight, format: .number)
+                                .labelsHidden()
+                                .frame(width: 80)
+                            Text(verbatim: "px").foregroundStyle(.secondary)
+                        }
                     }
                 }
                 Picker(L("Rotate"), selection: $rotation) {
@@ -92,7 +106,9 @@ struct ImageConvertView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isProcessing,
-                buttonTitle: files.count == 1 ? L("Convert 1 Image") : L("Convert \(files.count) Images"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert Images")
+                    : (files.count == 1 ? L("Convert 1 Image") : L("Convert \(files.count) Images")),
                 disabled: files.isEmpty,
                 onRun: run
             )
@@ -135,7 +151,7 @@ struct StripMetadataView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image])
             if let first = files.first {
                 let rows = ImageProcessor.metadataSummary(ImageProcessor.properties(of: first))
@@ -190,7 +206,7 @@ struct RemoveBackgroundView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image])
             if let preview {
                 ImagePreview(image: preview.cgImage)
@@ -246,7 +262,7 @@ struct BlurFacesView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image])
             HStack(spacing: 16) {
                 Picker(L("Style"), selection: $style) {
@@ -273,7 +289,9 @@ struct BlurFacesView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isProcessing || isPreviewing,
-                buttonTitle: files.count == 1 ? L("Blur Faces in 1 Image") : L("Blur Faces in \(files.count) Images"),
+                buttonTitle: files.isEmpty
+                    ? L("Blur Faces")
+                    : (files.count == 1 ? L("Blur Faces in 1 Image") : L("Blur Faces in \(files.count) Images")),
                 disabled: files.isEmpty,
                 onRun: run
             ) {

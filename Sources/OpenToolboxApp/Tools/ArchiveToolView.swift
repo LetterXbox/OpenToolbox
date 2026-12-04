@@ -30,7 +30,7 @@ struct ArchiveToolView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Picker(L("Action"), selection: $mode) {
                 Text(L("Extract")).tag(Mode.extract)
                 Text(L("Compress")).tag(Mode.compress)
@@ -84,7 +84,9 @@ struct ArchiveToolView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 buttonTitle: mode == .extract
-                    ? (files.count == 1 ? L("Extract 1 Archive") : L("Extract \(files.count) Archives"))
+                    ? (files.isEmpty
+                        ? L("Extract Archives")
+                        : (files.count == 1 ? L("Extract 1 Archive") : L("Extract \(files.count) Archives")))
                     : L("Create Archive"),
                 disabled: files.isEmpty,
                 savedURLs: savedURLs,

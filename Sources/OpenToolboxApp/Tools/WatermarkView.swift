@@ -30,7 +30,7 @@ struct WatermarkView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image, .pdf], prompt: L("Drop images or PDFs here"))
             OptionsGroup {
                 Picker(L("Watermark"), selection: $kind) {
@@ -84,7 +84,9 @@ struct WatermarkView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isProcessing,
-                buttonTitle: files.count == 1 ? L("Watermark 1 File") : L("Watermark \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Watermark Files")
+                    : (files.count == 1 ? L("Watermark 1 File") : L("Watermark \(files.count) Files")),
                 disabled: files.isEmpty || content == nil,
                 onRun: run
             )

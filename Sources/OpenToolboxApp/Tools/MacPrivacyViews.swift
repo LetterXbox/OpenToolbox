@@ -56,7 +56,7 @@ struct WiFiPasswordView: View {
     @State private var isWorking = false
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             OptionsGroup {
                 LabeledContent(L("Network")) {
                     HStack {
@@ -186,7 +186,7 @@ struct ResetPermissionsView: View {
     @State private var isTargeted = false
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             DropZone(isEmpty: app == nil, isTargeted: isTargeted, minHeight: 88) {
                 HStack(spacing: 12) {
                     if let app {

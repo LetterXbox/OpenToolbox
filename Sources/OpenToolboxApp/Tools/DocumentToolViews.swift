@@ -262,7 +262,9 @@ struct ScanDocumentView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isSaving,
-                buttonTitle: pages.count == 1 ? L("Save 1 Page as PDF") : L("Save \(pages.count) Pages as PDF"),
+                buttonTitle: pages.isEmpty
+                    ? L("Save as PDF")
+                    : (pages.count == 1 ? L("Save 1 Page as PDF") : L("Save \(pages.count) Pages as PDF")),
                 disabled: pages.isEmpty,
                 savedURLs: saved.map { [$0] } ?? [],
                 onRun: save
@@ -406,7 +408,7 @@ struct WebPageToPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             TextField(L("Web address"), text: $address, prompt: Text(verbatim: "https://example.com"))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(run)

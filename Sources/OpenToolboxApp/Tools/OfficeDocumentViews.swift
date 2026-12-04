@@ -317,7 +317,7 @@ struct OfficeToPDFView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: allowedTypes, prompt: kind.prompt)
             OptionsGroup {
                 Picker(L("Pages"), selection: $layout) {
@@ -333,7 +333,9 @@ struct OfficeToPDFView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isWorking,
-                buttonTitle: files.count == 1 ? L("Convert 1 File to PDF") : L("Convert \(files.count) Files to PDF"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert to PDF")
+                    : (files.count == 1 ? L("Convert 1 File to PDF") : L("Convert \(files.count) Files to PDF")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: {
@@ -405,7 +407,7 @@ struct ConvertDocumentsView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(
                 files: $files,
                 allowedTypes: allowedTypes,
@@ -429,7 +431,9 @@ struct ConvertDocumentsView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isWorking,
-                buttonTitle: files.count == 1 ? L("Convert 1 Document") : L("Convert \(files.count) Documents"),
+                buttonTitle: files.isEmpty
+                    ? L("Convert Documents")
+                    : (files.count == 1 ? L("Convert 1 Document") : L("Convert \(files.count) Documents")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: {

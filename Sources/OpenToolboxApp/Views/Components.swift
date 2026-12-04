@@ -32,7 +32,6 @@ extension EnvironmentValues {
 enum UITokens {
     static let cornerRadius: CGFloat = 8
     static let pagePadding: CGFloat = 20
-    static let formMaxWidth: CGFloat = 680
 }
 
 extension View {
@@ -54,26 +53,36 @@ extension View {
                     )
             )
     }
+
+    func warningBanner(padding: CGFloat = 10) -> some View {
+        self
+            .padding(padding)
+            .background(
+                Color.orange.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: UITokens.cornerRadius)
+                    .strokeBorder(Color.orange.opacity(0.35))
+            )
+    }
 }
 
 /// Standard page layout for a tool. The window title bar carries the tool's title.
 struct ToolPage<Content: View, Footer: View>: View {
     let tool: ToolDescriptor
     var scrollable: Bool = false
-    var maxContentWidth: CGFloat? = nil
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
 
     init(
         tool: ToolDescriptor,
         scrollable: Bool = false,
-        maxContentWidth: CGFloat? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
         self.tool = tool
         self.scrollable = scrollable
-        self.maxContentWidth = maxContentWidth
         self.content = content()
         self.footer = footer()
     }
@@ -85,7 +94,6 @@ struct ToolPage<Content: View, Footer: View>: View {
                     VStack(alignment: .leading, spacing: 16) {
                         content
                     }
-                    .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
                     .padding(UITokens.pagePadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -116,13 +124,11 @@ extension ToolPage where Footer == EmptyView {
     init(
         tool: ToolDescriptor,
         scrollable: Bool = false,
-        maxContentWidth: CGFloat? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.init(
             tool: tool,
             scrollable: scrollable,
-            maxContentWidth: maxContentWidth,
             content: content,
             footer: { EmptyView() }
         )
@@ -281,7 +287,7 @@ struct Pane<Content: View, Accessory: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(title).font(.headline)
                 if let count {
                     Text(count.formatted())
@@ -291,6 +297,7 @@ struct Pane<Content: View, Accessory: View>: View {
                 Spacer()
                 accessory
             }
+            .frame(minHeight: 24)
             content
         }
     }
@@ -310,10 +317,12 @@ struct Badge: View {
     var body: some View {
         Text(text)
             .font(.caption.weight(.medium))
+            .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .foregroundStyle(tint)
             .background(tint.opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 }
 

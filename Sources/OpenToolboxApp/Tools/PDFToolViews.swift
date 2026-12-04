@@ -26,7 +26,7 @@ struct PDFOrganizeView: View {
 
     var body: some View {
         let pageCount = self.pageCount
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Picker(L("Action"), selection: $mode) {
                 Text(L("Merge")).tag(Mode.merge)
                 Text(L("Extract Pages")).tag(Mode.extract)
@@ -93,7 +93,7 @@ struct PDFOrganizeView: View {
 
     private var actionTitle: String {
         switch mode {
-        case .merge: L("Merge \(files.count) PDFs")
+        case .merge: files.count < 2 ? L("Merge PDFs") : L("Merge \(files.count) PDFs")
         case .extract: L("Extract Pages")
         case .delete: L("Delete and Save")
         case .split: L("Split PDF")
@@ -209,7 +209,7 @@ struct ImagesPDFView: View {
     @State private var results: [FileResult] = []
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Picker(L("Direction"), selection: $mode) {
                 Text(L("Images → PDF")).tag(Mode.imagesToPDF)
                 Text(L("PDF → Images")).tag(Mode.pdfToImages)

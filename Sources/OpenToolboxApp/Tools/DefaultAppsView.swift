@@ -140,17 +140,15 @@ struct DefaultAppsView: View {
 
                             TableColumn(L("Action")) { app in
                                 let isCurrent = app.url == inspection.currentDefault?.url
-                                HStack {
-                                    Spacer(minLength: 0)
-                                    if isCurrent {
-                                        Badge(text: L("Default"), tint: .green)
-                                    } else {
-                                        Button(L("Set as Default")) {
-                                            applyDefault(app.url, for: inspection.target)
-                                        }
-                                        .controlSize(.small)
-                                        .disabled(isWorking)
+                                if isCurrent {
+                                    Badge(text: L("Default"), tint: .green)
+                                } else {
+                                    Button(L("Set as Default")) {
+                                        applyDefault(app.url, for: inspection.target)
                                     }
+                                    .controlSize(.small)
+                                    .fixedSize()
+                                    .disabled(isWorking)
                                 }
                             }
                             .width(min: 110, ideal: 120, max: 140)

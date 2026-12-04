@@ -288,7 +288,7 @@ struct TranscribeView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.audio, .movie], prompt: L("Drop audio or video files"))
             OptionsGroup {
                 Picker(L("Language"), selection: $localeID) {
@@ -321,7 +321,9 @@ struct TranscribeView: View {
             ToolActionBar(
                 isWorking: isWorking,
                 progressText: progress,
-                buttonTitle: files.count == 1 ? L("Transcribe 1 File") : L("Transcribe \(files.count) Files"),
+                buttonTitle: files.isEmpty
+                    ? L("Transcribe Files")
+                    : (files.count == 1 ? L("Transcribe 1 File") : L("Transcribe \(files.count) Files")),
                 disabled: files.isEmpty || !locales.contains { $0.identifier == localeID },
                 onRun: run,
                 onStop: { task?.cancel() }

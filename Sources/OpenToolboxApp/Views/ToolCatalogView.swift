@@ -160,15 +160,10 @@ private struct ToolCatalogRow: View {
             Spacer()
             footprint
             if tool.availability == .available, model.isEnabled(tool) {
-                Button {
+                Button(L("Open")) {
                     window.open(.tool(tool.id))
-                } label: {
-                    Image(systemName: "arrow.up.right.square")
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help(L("Open \(tool.localizedTitle)"))
-                .accessibilityLabel(L("Open \(tool.localizedTitle)"))
+                .controlSize(.small)
             }
             Toggle(
                 L("Enabled"),

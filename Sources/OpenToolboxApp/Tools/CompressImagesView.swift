@@ -29,7 +29,7 @@ struct CompressImagesView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.image], prompt: L("Drop images here"))
             OptionsGroup {
                 Picker(L("Format"), selection: $target) {
@@ -47,7 +47,14 @@ struct CompressImagesView: View {
                 }
                 Toggle(L("Limit the longest edge"), isOn: $limitsSize)
                 if limitsSize {
-                    TextField(L("Pixels"), value: $longEdge, format: .number)
+                    LabeledContent(L("Longest edge")) {
+                        HStack(spacing: 6) {
+                            TextField(L("Pixels"), value: $longEdge, format: .number)
+                                .labelsHidden()
+                                .frame(width: 90)
+                            Text(verbatim: "px").foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 MetadataPicker(selection: $metadata)
             }
@@ -55,7 +62,9 @@ struct CompressImagesView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isProcessing,
-                buttonTitle: files.count == 1 ? L("Compress 1 Image") : L("Compress \(files.count) Images"),
+                buttonTitle: files.isEmpty
+                    ? L("Compress Images")
+                    : (files.count == 1 ? L("Compress 1 Image") : L("Compress \(files.count) Images")),
                 disabled: files.isEmpty,
                 onRun: run
             )

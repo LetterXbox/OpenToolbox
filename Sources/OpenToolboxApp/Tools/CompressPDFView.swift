@@ -14,7 +14,7 @@ struct CompressPDFView: View {
     @State private var task: Task<Void, Never>?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.pdf], prompt: L("Drop PDFs here"))
             OptionsGroup {
                 Picker(L("Quality"), selection: $preset) {
@@ -28,7 +28,9 @@ struct CompressPDFView: View {
         } footer: {
             ToolActionBar(
                 isWorking: isProcessing,
-                buttonTitle: files.count == 1 ? L("Compress 1 PDF") : L("Compress \(files.count) PDFs"),
+                buttonTitle: files.isEmpty
+                    ? L("Compress PDFs")
+                    : (files.count == 1 ? L("Compress 1 PDF") : L("Compress \(files.count) PDFs")),
                 disabled: files.isEmpty,
                 onRun: run,
                 onStop: { task?.cancel() }

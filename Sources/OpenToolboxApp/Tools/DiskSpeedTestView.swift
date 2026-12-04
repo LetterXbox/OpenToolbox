@@ -77,7 +77,7 @@ struct DiskSpeedTestView: View {
     @State private var session = DiskSpeedSession()
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             OptionsGroup {
                 LabeledContent(L("Volume")) {
                     HStack(spacing: 8) {

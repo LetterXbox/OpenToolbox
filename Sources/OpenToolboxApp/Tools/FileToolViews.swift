@@ -55,42 +55,65 @@ struct BatchRenameView: View {
 
     var body: some View {
         let request = self.request
-        ToolPage(tool: tool) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Pane(L("Files"), accessory: {
-                        Button(L("Choose Files…")) { selectingFiles = true }
-                    }) {
-                        filePreview
-                        if !files.isEmpty {
-                            fileControls
-                        }
-                    }
+        ToolPage(tool: tool, scrollable: true) {
+            Pane(L("Files"), accessory: {
+                if !files.isEmpty {
+                    Button(L("Add Files…")) { selectingFiles = true }
+                }
+            }) {
+                filePreview
+                if !files.isEmpty {
+                    fileControls
+                }
+            }
 
-                    Pane(L("Rules"), accessory: {
-                        Menu(L("Add Rule")) {
-                            ForEach(RenameRuleEditor.Kind.allCases) { kind in
-                                Button(kind.title) { rules.append(.init(kind: kind)) }
-                            }
-                        }
-                        .fixedSize()
-                    }) {
-                        ruleRows
-                    }
-
-                    Pane(L("Apply")) {
-                        applyControls
-                        if let directory = request.copyDirectory {
-                            Text(directory.path)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                        if let previewError { ErrorMessage(text: previewError) }
-                        if let operationError { ErrorMessage(text: operationError) }
-                        if let result { resultSummary(result) }
+            Pane(L("Rules"), accessory: {
+                Menu(L("Add Rule")) {
+                    ForEach(RenameRuleEditor.Kind.allCases) { kind in
+                        Button(kind.title) { rules.append(.init(kind: kind)) }
                     }
                 }
+                .fixedSize()
+            }) {
+                ruleRows
+            }
+
+            Pane(L("Destination")) {
+                Picker(L("Mode"), selection: $mode) {
+                    Text(L("Copy with new names")).tag(Mode.copy)
+                    Text(L("Rename in place")).tag(Mode.inPlace)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                if let directory = request.copyDirectory {
+                    Text(directory.path)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if let journal = window.renameUndo?.journal {
+                    Text(undoSummary(journal))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                if let previewError { ErrorMessage(text: previewError) }
+                if let operationError { ErrorMessage(text: operationError) }
+                if let result { resultSummary(result) }
+            }
+        } footer: {
+            ToolActionBar(
+                isWorking: isWorkingHere,
+                buttonTitle: mode == .copy ? L("Copy Files") : L("Rename in Place…"),
+                disabled: !canApply,
+                onRun: {
+                    if mode == .copy { apply() }
+                    else { confirmingRename = true }
+                }
+            ) {
+                Button(L("Undo Last Rename")) { undo() }
+                    .disabled(window.renameUndo == nil || session.isRenaming || session.isRecycling)
             }
         }
         .fileImporter(isPresented: $selectingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
@@ -113,13 +136,14 @@ struct BatchRenameView: View {
     private var filePreview: some View {
         Group {
             if files.isEmpty {
-                DropZone(isEmpty: true, isTargeted: isTargeted, minHeight: 100) {
+                DropZone(isEmpty: true, isTargeted: isTargeted, minHeight: 110) {
                     VStack(spacing: 8) {
                         Image(systemName: "arrow.down.doc")
                             .font(.title)
                             .foregroundStyle(.tertiary)
                         Text(L("Drop files here"))
                             .foregroundStyle(.secondary)
+                        Button(L("Choose Files…")) { selectingFiles = true }
                     }
                 }
             } else {
@@ -265,9 +289,16 @@ struct BatchRenameView: View {
                 .fixedSize()
                 .help(L("{name}, {ext}, {n}, {n:3}, {date}, {parent}. Use .{ext} to insert the original suffix explicitly."))
             }
-            HStack {
+            HStack(spacing: 12) {
+                Text(L("Start")).foregroundStyle(.secondary)
                 TextField(L("Start"), value: rule.start, format: .number)
+                    .labelsHidden()
+                    .frame(width: 72)
+                Text(L("Step")).foregroundStyle(.secondary)
                 TextField(L("Step"), value: rule.step, format: .number)
+                    .labelsHidden()
+                    .frame(width: 72)
+                Spacer()
             }
             .textFieldStyle(.roundedBorder)
         case .replace:
@@ -292,32 +323,6 @@ struct BatchRenameView: View {
         case .extensionChange:
             TextField(L("New extension, or blank to remove it"), text: rule.pattern)
                 .textFieldStyle(.roundedBorder)
-        }
-    }
-
-    private var applyControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker(L("Mode"), selection: $mode) {
-                Text(L("Copy with new names")).tag(Mode.copy)
-                Text(L("Rename in place")).tag(Mode.inPlace)
-            }
-            .pickerStyle(.segmented)
-            HStack {
-                Button(mode == .copy ? L("Copy with New Names") : L("Rename in Place…")) {
-                    if mode == .copy { apply() }
-                    else { confirmingRename = true }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canApply)
-                Button(L("Undo Last Rename")) { undo() }
-                    .disabled(window.renameUndo == nil || session.isRenaming || session.isRecycling)
-                if isWorkingHere { ProgressView().controlSize(.small) }
-            }
-            if let journal = window.renameUndo?.journal {
-                Text(undoSummary(journal))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 

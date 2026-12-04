@@ -67,7 +67,7 @@ struct KeepAwakeView: View {
     private let controller = KeepAwakeController.shared
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Pane(L("Idle sleep"), accessory: {
                 if controller.isActive {
                     Badge(text: L("Active"), tint: .green)
@@ -132,7 +132,7 @@ struct BatteryHealthView: View {
     @State private var error: String?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Pane(L("Battery information"), accessory: {
                 Button(L("Refresh"), systemImage: "arrow.clockwise") { refresh() }
             }) {
@@ -196,7 +196,7 @@ struct NetworkSpeedTestView: View {
     @State private var wasCancelled = false
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             if let error {
                 ErrorMessage(text: error)
             } else if wasCancelled {

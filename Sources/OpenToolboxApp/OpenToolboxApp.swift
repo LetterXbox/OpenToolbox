@@ -38,7 +38,7 @@ struct OpenToolboxApp: App {
                 .environment(model)
                 .environment(appDelegate.updates)
         }
-        .defaultSize(width: 600, height: 640)
+        .defaultSize(width: 600, height: 680)
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
 

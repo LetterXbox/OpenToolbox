@@ -257,7 +257,7 @@ struct QuarantineHelperView: View {
                 text: L("Removing quarantine bypasses macOS’s first-open checks for downloaded items. Only remove it from items you trust.")
             )
             .frame(maxWidth: .infinity, alignment: .leading)
-            .surfaceCard(padding: 10)
+            .warningBanner()
 
             DropZone(isEmpty: true, isTargeted: isTargeted, minHeight: 96) {
                 VStack(spacing: 8) {

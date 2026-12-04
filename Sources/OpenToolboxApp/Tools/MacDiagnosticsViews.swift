@@ -585,16 +585,17 @@ struct PortsAndLocksView: View {
                         .width(min: 60, ideal: 72, max: 90)
 
                         TableColumn(L("Protocol")) { entry in
-                            HStack(spacing: 4) {
+                            HStack(spacing: 6) {
                                 Badge(text: entry.networkProtocol, tint: entry.networkProtocol == "TCP" ? .blue : .purple)
                                 if !entry.ipVersion.isEmpty {
                                     Text(entry.ipVersion)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .fixedSize()
                                 }
                             }
                         }
-                        .width(min: 80, ideal: 96, max: 115)
+                        .width(min: 96, ideal: 108, max: 124)
 
                         TableColumn(L("Process")) { entry in
                             VStack(alignment: .leading, spacing: 2) {
@@ -623,7 +624,6 @@ struct PortsAndLocksView: View {
 
                         TableColumn(L("Actions")) { entry in
                             HStack(spacing: 8) {
-                                Spacer(minLength: 0)
                                 InlineCopyButton(text: entry.formattedEndpoint)
                                 if let identity = entry.processIdentity {
                                     Button(L("Quit")) {
@@ -633,11 +633,12 @@ struct PortsAndLocksView: View {
                                         )
                                     }
                                     .controlSize(.small)
+                                    .fixedSize()
                                     .disabled(portsState.isLoading)
                                 }
                             }
                         }
-                        .width(min: 86, ideal: 96, max: 110)
+                        .width(min: 88, ideal: 98, max: 112)
                     } rows: {
                         ForEach(visible) { entry in
                             TableRow(entry)
@@ -772,18 +773,16 @@ struct PortsAndLocksView: View {
                         }
 
                         TableColumn(L("Action")) { entry in
-                            HStack {
-                                Spacer(minLength: 0)
-                                if let identity = entry.processIdentity {
-                                    Button(L("Quit")) {
-                                        pendingTermination = PendingTermination(
-                                            identity: identity,
-                                            command: entry.command
-                                        )
-                                    }
-                                    .controlSize(.small)
-                                    .disabled(locksState.isLoading)
+                            if let identity = entry.processIdentity {
+                                Button(L("Quit")) {
+                                    pendingTermination = PendingTermination(
+                                        identity: identity,
+                                        command: entry.command
+                                    )
                                 }
+                                .controlSize(.small)
+                                .fixedSize()
+                                .disabled(locksState.isLoading)
                             }
                         }
                         .width(min: 64, ideal: 72, max: 88)

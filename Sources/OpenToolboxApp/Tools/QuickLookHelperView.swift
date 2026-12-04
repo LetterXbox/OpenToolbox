@@ -15,7 +15,7 @@ struct QuickLookHelperView: View {
     @State private var confirmResetCache = false
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             Pane(L("Finder preview cache")) {
                 HStack(spacing: 10) {
                     Button(L("Reset Generators")) { runCacheAction(clearCache: false) }

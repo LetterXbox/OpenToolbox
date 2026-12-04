@@ -424,7 +424,7 @@ struct RecordScreenView: View {
 
     var body: some View {
         @Bindable var recorder = recorder
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             OptionsGroup {
                 Toggle(L("Show the pointer"), isOn: $recorder.showsCursor)
                 Toggle(L("Record sound from the Mac"), isOn: $recorder.capturesSystemAudio)
@@ -828,7 +828,7 @@ struct TrimAudioView: View {
     @State private var failure: String?
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.audio], allowsMultiple: false, prompt: L("Drop an audio file"))
             if let duration {
                 OptionsGroup {
@@ -1006,7 +1006,7 @@ struct ExtractFramesView: View {
     }
 
     var body: some View {
-        ToolPage(tool: tool, scrollable: true, maxContentWidth: UITokens.formMaxWidth) {
+        ToolPage(tool: tool, scrollable: true) {
             FileDropList(files: $files, allowedTypes: [.movie])
             OptionsGroup {
                 Picker(L("Frames"), selection: $mode) {
@@ -1034,7 +1034,14 @@ struct ExtractFramesView: View {
                 }
                 Toggle(L("Limit the longest edge"), isOn: $limitsSize)
                 if limitsSize {
-                    TextField(L("Pixels"), value: $longEdge, format: .number)
+                    LabeledContent(L("Longest edge")) {
+                        HStack(spacing: 6) {
+                            TextField(L("Pixels"), value: $longEdge, format: .number)
+                                .labelsHidden()
+                                .frame(width: 90)
+                            Text(verbatim: "px").foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             FileResultsView(results: results)

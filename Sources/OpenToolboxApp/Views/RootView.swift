@@ -45,10 +45,20 @@ struct RootView: View {
         .background(
             WindowReader { nsWindow in
                 window.window = nsWindow
-                if nsWindow?.isKeyWindow == true { model.windowBecameKey(window) }
+                let isKey = nsWindow?.isKeyWindow == true
+                if window.isKeyWindow != isKey { window.isKeyWindow = isKey }
+                if isKey { model.windowBecameKey(window) }
             })
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if let key = note.object as? NSWindow, key === window.window { model.windowBecameKey(window) }
+            if let key = note.object as? NSWindow, key === window.window {
+                window.isKeyWindow = true
+                model.windowBecameKey(window)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let resigned = note.object as? NSWindow, resigned === window.window {
+                window.isKeyWindow = false
+            }
         }
         .alert(
             L("Engine error"),
@@ -146,7 +156,7 @@ struct DetailView: View {
                     ToolHostView(tool: tool)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .environment(\.toolActivity, ToolActivity(tool: tool, window: window))
-                        .environment(\.isToolPageActive, isShown && !window.isCommandPaletteVisible)
+                        .environment(\.isToolPageActive, isShown && window.isKeyWindow && !window.isCommandPaletteVisible)
                         .opacity(isShown ? 1 : 0)
                         .allowsHitTesting(isShown)
                         .disabled(!isShown)

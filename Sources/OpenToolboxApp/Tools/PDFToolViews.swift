@@ -220,7 +220,7 @@ struct ImagesPDFView: View {
 
             switch mode {
             case .imagesToPDF:
-                FileDropList(files: $images, allowedTypes: [.image], prompt: L("Drop images, one per page"))
+                FileDropList(files: $images, allowedTypes: [.image], prompt: L("Drop images, one per page"), showsCount: true)
                 OptionsGroup {
                     Picker(L("Page size"), selection: $pageSize) {
                         Text(L("Match each image")).tag(PDFPageSize.fitImage)

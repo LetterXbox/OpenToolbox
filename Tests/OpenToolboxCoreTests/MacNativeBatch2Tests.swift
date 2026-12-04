@@ -169,6 +169,18 @@ struct MacNativeBatch2Tests {
             #expect(entry.isStatusVerified == true)
             try LaunchAgents.verifyManageableUserAgent(entry, userDirectory: userDir)
 
+            let unverifiedUserEntry = try #require(LaunchAgents.parsePlist(
+                loadedData,
+                url: userPlistURL,
+                domain: .userAgent,
+                disabledOverrides: [:],
+                liveStates: [:],
+                isStatusVerified: false,
+                fileIdentity: identity
+            ))
+            #expect(unverifiedUserEntry.isStatusVerified == false)
+            #expect(unverifiedUserEntry.canToggle == false)
+
             let systemEntry = try #require(LaunchAgents.parsePlist(
                 loadedData, url: userPlistURL, domain: .systemDaemon, fileIdentity: identity
             ))

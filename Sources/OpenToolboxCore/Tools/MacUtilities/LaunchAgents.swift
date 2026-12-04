@@ -46,7 +46,7 @@ public struct LaunchAgentEntry: Equatable, Hashable, Identifiable, Sendable {
     }
 
     public var canToggle: Bool {
-        domain.isManageableWithoutAdmin && !hasDuplicateLabel && fileIdentity != nil
+        domain.isManageableWithoutAdmin && isStatusVerified && !hasDuplicateLabel && fileIdentity != nil
     }
 
     public var commandSummary: String? {

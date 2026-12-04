@@ -152,7 +152,7 @@ struct StripMetadataView: View {
 
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
-            FileDropList(files: $files, allowedTypes: [.image])
+            FileDropList(files: $files, allowedTypes: [.image], showsCount: true)
             if let first = files.first {
                 let rows = ImageProcessor.metadataSummary(ImageProcessor.properties(of: first))
                 Pane(L("Metadata in \(first.lastPathComponent)")) {
@@ -207,7 +207,7 @@ struct RemoveBackgroundView: View {
 
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
-            FileDropList(files: $files, allowedTypes: [.image])
+            FileDropList(files: $files, allowedTypes: [.image], showsCount: true)
             if let preview {
                 ImagePreview(image: preview.cgImage)
                     .frame(maxHeight: 320)
@@ -395,7 +395,7 @@ struct OCRView: View {
 
     var body: some View {
         ToolPage(tool: tool) {
-            FileDropList(files: $files, allowedTypes: [.image, .pdf], prompt: L("Drop images or PDFs here"))
+            FileDropList(files: $files, allowedTypes: [.image, .pdf], prompt: L("Drop images or PDFs here"), showsCount: true)
             HStack {
                 Button(L("Extract Text"), action: run)
                     .buttonStyle(.borderedProminent)

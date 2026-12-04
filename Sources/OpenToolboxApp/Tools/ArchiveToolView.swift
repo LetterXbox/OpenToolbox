@@ -58,7 +58,8 @@ struct ArchiveToolView: View {
                 FileDropList(
                     files: $files,
                     allowedTypes: [.item, .folder],
-                    prompt: L("Drop files or folders")
+                    prompt: L("Drop files or folders"),
+                    showsCount: true
                 )
                 OptionsGroup {
                     TextField(L("Archive name"), text: $archiveName, prompt: Text(L("Archive")))

@@ -146,7 +146,7 @@ struct LocalNetworkView: View {
 
             Menu(L("Common")) {
                 ForEach(LocalNetworkInspector.commonBonjourTypes) { item in
-                    Button("\(item.localizedTitle) (\(item.type))") {
+                    Button(L("\(item.localizedTitle) (\(item.type))")) {
                         serviceTypeInput = item.type
                         if browseHandle != nil { startBonjour() }
                     }

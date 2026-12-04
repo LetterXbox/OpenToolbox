@@ -31,7 +31,8 @@ struct QuickLookHelperView: View {
                 FileDropList(
                     files: $files,
                     allowedTypes: [.item],
-                    allowsMultiple: true
+                    allowsMultiple: true,
+                    showsCount: true
                 )
 
                 OptionsGroup {

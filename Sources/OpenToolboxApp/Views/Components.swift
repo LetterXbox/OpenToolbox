@@ -26,7 +26,7 @@ func debounce() async -> Bool {
 }
 
 extension EnvironmentValues {
-    @Entry var isToolPageActive: Bool = true
+    @Entry var isToolPageActive: Bool = false
 }
 
 enum UITokens {
@@ -72,7 +72,6 @@ extension View {
     }
 }
 
-/// Standard page layout for a tool. The window title bar carries the tool's title.
 struct ToolPage<Content: View, Footer: View>: View {
     let tool: ToolDescriptor
     var scrollable: Bool = false
@@ -139,7 +138,6 @@ extension ToolPage where Footer == EmptyView {
     }
 }
 
-/// Non-scrolling macOS column form housed inside a consistent surface card.
 struct OptionsGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -153,7 +151,6 @@ struct OptionsGroup<Content: View>: View {
     }
 }
 
-/// Standard bottom action bar for tools with a primary run action.
 struct ToolActionBar<Leading: View>: View {
     let isWorking: Bool
     var progress: Double? = nil
@@ -268,7 +265,6 @@ extension ToolActionBar where Leading == EmptyView {
     }
 }
 
-/// A titled region with an optional item count and trailing accessory.
 struct Pane<Content: View, Accessory: View>: View {
     let title: String
     var count: Int? = nil
@@ -311,7 +307,6 @@ extension Pane where Accessory == EmptyView {
     }
 }
 
-/// Compact capsule reserved for semantic status.
 struct Badge: View {
     let text: String
     let tint: Color
@@ -328,7 +323,6 @@ struct Badge: View {
     }
 }
 
-/// Two-column inspector grid with right-aligned labels and selectable values.
 struct MetricsGrid: View {
     struct Row: Identifiable {
         let id: Int
@@ -391,7 +385,6 @@ struct MetricsGrid: View {
     }
 }
 
-/// Consistent status feedback alongside `ErrorMessage`.
 struct StatusMessage: View {
     enum Level {
         case success
@@ -431,7 +424,6 @@ struct StatusMessage: View {
     }
 }
 
-/// Editable text area with consistent border and fill.
 struct CodeEditor: View {
     @Binding var text: String
     var font: Font = .system(.body, design: .monospaced)
@@ -455,7 +447,6 @@ struct CodeEditor: View {
     }
 }
 
-/// Read-only, selectable text output.
 struct CodeOutput: View {
     let text: String
     var placeholder: String = ""
@@ -528,14 +519,9 @@ struct ErrorMessage: View {
 
 private struct PrimaryRunShortcutModifier: ViewModifier {
     @Environment(\.isToolPageActive) private var isToolPageActive
-    @Environment(\.controlActiveState) private var controlActiveState
 
     func body(content: Content) -> some View {
-        content.keyboardShortcut(
-            isToolPageActive && controlActiveState == .key
-                ? KeyboardShortcut(.return, modifiers: .command)
-                : nil
-        )
+        content.keyboardShortcut(isToolPageActive ? KeyboardShortcut(.return, modifiers: .command) : nil)
     }
 }
 

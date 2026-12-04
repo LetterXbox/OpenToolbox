@@ -9,7 +9,6 @@ struct ImageBox: @unchecked Sendable {
     let cgImage: CGImage
 }
 
-/// Unified drop container for single-target and custom file drop zones.
 struct DropZone<Content: View>: View {
     let isEmpty: Bool
     var isTargeted: Bool = false
@@ -42,7 +41,6 @@ struct DropZone<Content: View>: View {
     }
 }
 
-/// Drop zone plus a compact single-file row or removable multi-file list.
 struct FileDropList: View {
     @Binding var files: [URL]
     let allowedTypes: [UTType]
@@ -208,7 +206,6 @@ func processFiles(
     }.value
 }
 
-/// Summary of a batch with Show in Finder and optional per-file detail lines.
 struct FileResultsView: View {
     let results: [FileResult]
     var summaryText: String? = nil

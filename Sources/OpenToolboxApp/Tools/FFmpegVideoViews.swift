@@ -720,7 +720,7 @@ struct ChangeVideoSpeedView: View {
 
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
-            FileDropList(files: $files, allowedTypes: videoTypes)
+            FileDropList(files: $files, allowedTypes: videoTypes, showsCount: true)
             OptionsGroup {
                 LabeledContent(L("Speed")) {
                     HStack {

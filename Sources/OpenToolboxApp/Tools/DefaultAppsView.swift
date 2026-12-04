@@ -56,7 +56,7 @@ struct DefaultAppsView: View {
 
                 Menu(L("Presets")) {
                     ForEach(presets) { preset in
-                        Button("\(preset.localizedTitle) (\(preset.target.displayLabel))") {
+                        Button(L("\(preset.localizedTitle) (\(preset.target.displayLabel))")) {
                             selectPreset(preset)
                         }
                     }

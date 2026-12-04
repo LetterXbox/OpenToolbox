@@ -11,6 +11,7 @@ final class WindowModel {
     let id = UUID()
     private(set) var selection: SidebarItem?
     var isCommandPaletteVisible = false
+    var isKeyWindow = false
     /// Tools opened in this window, kept alive in that order so switching away keeps their state.
     private(set) var openedTools: [ToolID] = []
     private(set) var busyTools: Set<ToolID> = []

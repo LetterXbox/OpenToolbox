@@ -188,7 +188,7 @@ struct MarkdownToPDFView: View {
                 CodeEditor(text: $markdown)
                     .frame(minHeight: 240)
             } else {
-                FileDropList(files: $files, allowedTypes: markdownTypes, prompt: L("Drop Markdown files"))
+                FileDropList(files: $files, allowedTypes: markdownTypes, prompt: L("Drop Markdown files"), showsCount: true)
             }
 
             if let failure { ErrorMessage(text: failure) }

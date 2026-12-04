@@ -257,7 +257,7 @@ struct ExtractAudioView: View {
 
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
-            FileDropList(files: $files, allowedTypes: videoOnlyTypes)
+            FileDropList(files: $files, allowedTypes: videoOnlyTypes, showsCount: true)
             OptionsGroup {
                 Picker(L("Audio format"), selection: $format) {
                     ForEach(AudioOutputFormat.allCases) { item in

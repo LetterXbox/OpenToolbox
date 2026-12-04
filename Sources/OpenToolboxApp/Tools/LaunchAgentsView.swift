@@ -173,12 +173,20 @@ struct LaunchAgentsView: View {
                                 .accessibilityLabel(L("Show in Finder"))
 
                                 if entry.domain.isManageableWithoutAdmin {
-                                    Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
-                                        pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                                    if entry.isStatusVerified {
+                                        Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
+                                            pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                                        }
+                                        .controlSize(.small)
+                                        .fixedSize()
+                                        .disabled(isApplying || isLoading || !entry.canToggle)
+                                    } else {
+                                        Button(L("Refresh"), action: refresh)
+                                            .controlSize(.small)
+                                            .fixedSize()
+                                            .disabled(isApplying || isLoading)
+                                            .help(L("Refresh to verify launchctl status before changing."))
                                     }
-                                    .controlSize(.small)
-                                    .fixedSize()
-                                    .disabled(isApplying || isLoading || !entry.canToggle)
                                 } else {
                                     Text(L("Read-only"))
                                         .font(.caption)
@@ -206,10 +214,15 @@ struct LaunchAgentsView: View {
                                         NSWorkspace.shared.activateFileViewerSelecting([entry.plistURL])
                                     }
                                     if entry.domain.isManageableWithoutAdmin {
-                                        Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
-                                            pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                                        if entry.isStatusVerified {
+                                            Button(entry.isEffectivelyDisabled ? L("Enable") : L("Disable")) {
+                                                pendingToggle = PendingToggle(entry: entry, enable: entry.isEffectivelyDisabled)
+                                            }
+                                            .disabled(isApplying || isLoading || !entry.canToggle)
+                                        } else {
+                                            Button(L("Refresh"), action: refresh)
+                                                .disabled(isApplying || isLoading)
                                         }
-                                        .disabled(isApplying || isLoading || !entry.canToggle)
                                     }
                                 }
                         }

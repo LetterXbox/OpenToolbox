@@ -1008,7 +1008,7 @@ struct ExtractFramesView: View {
 
     var body: some View {
         ToolPage(tool: tool, scrollable: true) {
-            FileDropList(files: $files, allowedTypes: [.movie])
+            FileDropList(files: $files, allowedTypes: [.movie], showsCount: true)
             OptionsGroup {
                 Picker(L("Frames"), selection: $mode) {
                     Text(L("Spread evenly")).tag(Mode.count)

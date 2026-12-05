@@ -94,6 +94,11 @@ if [ "$bundles" -lt 2 ]; then
     exit 1
 fi
 
+if [ ! -f "$APP/Contents/Resources/OpenToolbox_OpenToolboxCore.bundle/Contents/Resources/zstd-LICENSE.txt" ]; then
+    echo "error: zstd-LICENSE.txt is missing from the packaged OpenToolboxCore resource bundle" >&2
+    exit 1
+fi
+
 echo "==> App icon"
 iconutil -c icns "$ROOT/Design/AppIcon/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 

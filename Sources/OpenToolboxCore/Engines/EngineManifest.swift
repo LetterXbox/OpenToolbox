@@ -28,6 +28,9 @@ public enum EnginePayload: Codable, Hashable, Sendable {
     /// The download is a macOS `.pkg` (XAR) installer; `payloadPath` names the gzip CPIO payload inside
     /// the TOC, `executablePath` is relative to the payload root, and `includedPrefixes` limits extraction.
     case pkg(payloadPath: String, executablePath: String, includedPrefixes: [String])
+    /// The download is a conda `.conda` package; `packagePath` names the stored `pkg-*.tar.zst` member,
+    /// `executablePath` is relative to the package prefix, and `includedPrefixes` limits extraction.
+    case conda(packagePath: String, executablePath: String, includedPrefixes: [String])
 
     /// Path of the executable relative to the engine's `files` directory.
     public var executableRelativePath: String {
@@ -36,6 +39,7 @@ public enum EnginePayload: Codable, Hashable, Sendable {
         case .zip(let executablePath): executablePath
         case .tarXz(let executablePath): executablePath
         case .pkg(_, let executablePath, _): executablePath
+        case .conda(_, let executablePath, _): executablePath
         }
     }
 }
@@ -120,19 +124,6 @@ public enum EngineCatalog {
         string: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos")!
     private static let ytDlpSHA256 = "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb"
     private static let ytDlpSize: Int64 = 37_478_576
-
-    private static let ghostscriptURL = URL(
-        string: "https://pages.uoregon.edu/koch/Ghostscript-10.07.1.pkg")!
-    private static let ghostscriptSHA256 = "7ea1d591c186b9f6f3e1d9cfd4ab2ef8570c5bcfd19b54086e8e183ed5892061"
-    private static let ghostscriptSize: Int64 = 42_675_565
-    private static let ghostscriptPayload = EnginePayload.pkg(
-        payloadPath: "Ghostscript-10.07.1-Start.pkg/Payload",
-        executablePath: "usr/local/bin/gs-noX11",
-        includedPrefixes: [
-            "usr/local/bin/gs-noX11",
-            "usr/local/share/ghostscript/10.07.1",
-        ]
-    )
 
     /// Engines without a pinned build are listed but not installable.
     /// Each pinned build must come with a verified SHA-256 before it is added here.
@@ -239,21 +230,29 @@ public enum EngineCatalog {
             summary: "Compresses PDFs by downsampling images and optimizing streams.",
             license: "AGPL-3.0-or-later",
             homepage: URL(string: "https://ghostscript.com")!,
-            version: "10.07.1",
+            version: "10.08.0",
             artifacts: [
                 EngineArtifact(
                     architecture: .arm64,
-                    url: ghostscriptURL,
-                    sha256: ghostscriptSHA256,
-                    sizeBytes: ghostscriptSize,
-                    payload: ghostscriptPayload
+                    url: URL(string: "https://conda.anaconda.org/conda-forge/osx-arm64/ghostscript-10.08.0-h61c1aad_0.conda")!,
+                    sha256: "2ca00e06d29b124d859c7690d892a7a122b7e87f45d455e8d6a85cf4f7916d1a",
+                    sizeBytes: 60_199_716,
+                    payload: .conda(
+                        packagePath: "pkg-ghostscript-10.08.0-h61c1aad_0.tar.zst",
+                        executablePath: "bin/gs",
+                        includedPrefixes: ["bin/gs", "share/ghostscript/10.08.0"]
+                    )
                 ),
                 EngineArtifact(
                     architecture: .x86_64,
-                    url: ghostscriptURL,
-                    sha256: ghostscriptSHA256,
-                    sizeBytes: ghostscriptSize,
-                    payload: ghostscriptPayload
+                    url: URL(string: "https://conda.anaconda.org/conda-forge/osx-64/ghostscript-10.08.0-h6e061ac_0.conda")!,
+                    sha256: "ba413d84e4409855897c6c39c8aebc1dfe901945ef6116dd28ab31c6b1041d96",
+                    sizeBytes: 61_219_175,
+                    payload: .conda(
+                        packagePath: "pkg-ghostscript-10.08.0-h6e061ac_0.tar.zst",
+                        executablePath: "bin/gs",
+                        includedPrefixes: ["bin/gs", "share/ghostscript/10.08.0"]
+                    )
                 ),
             ]
         ),

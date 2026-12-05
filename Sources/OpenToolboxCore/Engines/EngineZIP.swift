@@ -12,9 +12,10 @@ enum EngineZIP {
     // Allow DEFLATE options and UTF-8. Data descriptors are unsupported.
     private static let allowedFlags = UInt16(0x0806)
 
-    private struct Member {
+    struct Member {
         let components: [String]
         let isDirectory: Bool
+        let flags: UInt16
         let method: UInt16
         let size: Int
         let compressedSize: Int
@@ -22,7 +23,7 @@ enum EngineZIP {
         let crc32: UInt32
     }
 
-    private struct CRC32 {
+    struct CRC32 {
         // ZIP uses the reflected IEEE CRC-32 polynomial.
         private static let table = (0..<256).map { index in
             var remainder = UInt32(index)
@@ -81,7 +82,21 @@ enum EngineZIP {
         try Self.verify(directory, device: device, depth: 0, entries: &entries, bytes: &bytes)
     }
 
-    private static func readDirectory(_ archive: FileHandle, size: Int64) throws -> [Member] {
+    /// Returns the uncompressed (stored) file member at `path` after validating the whole container.
+    static func storedMember(_ archive: FileHandle, size: Int64, path: String) throws -> Member {
+        guard let components = EngineStore.relativePathComponents(path.utf8) else {
+            throw EngineStoreError.unsafeArchivePath(path)
+        }
+        let members = try Self.readDirectory(archive, size: size, allowLocalZIP64Sizes: true)
+        guard let member = members.first(where: { $0.components == components }),
+              !member.isDirectory, member.method == 0, member.flags == 0 else { throw EngineStoreError.invalidArchive }
+        return member
+    }
+
+    /// `allowLocalZIP64Sizes` accepts local headers whose sizes are `0xFFFFFFFF` and carried in a single
+    /// ZIP64 extra field that must match the central directory, as streaming writers such as Python's emit.
+    private static func readDirectory(_ archive: FileHandle, size: Int64,
+                                      allowLocalZIP64Sizes: Bool = false) throws -> [Member] {
         // ZIP64 and multi-disk archives are outside the supported limits.
         guard size >= 22, size < Int64(UInt32.max) else { throw EngineStoreError.invalidArchive }
         let tailSize = min(Int(size), 22 + Int(UInt16.max))
@@ -158,15 +173,28 @@ enum EngineZIP {
 
             try archive.seek(toOffset: UInt64(localOffset))
             let local = try Self.read(archive, 30)
-            let offset = localOffset + 30 + nameLength + Int(Self.u16(local, 28))
+            let localExtrasLength = Int(Self.u16(local, 28))
+            let offset = localOffset + 30 + nameLength + localExtrasLength
             guard Self.u32(local, 0) == 0x04034b50, Self.u16(local, 6) == flags, Self.u16(local, 8) == method,
                   Int(Self.u16(local, 26)) == nameLength, offset + compressed <= directoryStart,
-                  Self.u32(local, 14) == crc32, Int(Self.u32(local, 18)) == compressed,
-                  Int(Self.u32(local, 22)) == expanded,
+                  Self.u32(local, 14) == crc32,
                   try Self.read(archive, nameLength) == name else { throw EngineStoreError.invalidArchive }
+            var localCompressed = UInt64(Self.u32(local, 18))
+            var localExpanded = UInt64(Self.u32(local, 22))
+            if allowLocalZIP64Sizes, localCompressed == UInt64(UInt32.max), localExpanded == UInt64(UInt32.max) {
+                let extra = try Self.read(archive, localExtrasLength)
+                guard localExtrasLength == 20, Self.u16(extra, 0) == 0x0001, Self.u16(extra, 2) == 16 else {
+                    throw EngineStoreError.invalidArchive
+                }
+                localExpanded = Self.u64(extra, 4)
+                localCompressed = Self.u64(extra, 12)
+            }
+            guard localCompressed == UInt64(compressed), localExpanded == UInt64(expanded) else {
+                throw EngineStoreError.invalidArchive
+            }
             ranges.append(localOffset..<(offset + compressed))
-            members.append(Member(components: components, isDirectory: isDirectory, method: method, size: expanded,
-                                  compressedSize: compressed, offset: offset, crc32: crc32))
+            members.append(Member(components: components, isDirectory: isDirectory, flags: flags, method: method,
+                                  size: expanded, compressedSize: compressed, offset: offset, crc32: crc32))
         }
         let ordered = ranges.sorted { $0.lowerBound < $1.lowerBound }
         guard nextRecord == directoryEnd,
@@ -247,7 +275,7 @@ enum EngineZIP {
         }
     }
 
-    private static func read(_ handle: FileHandle, _ count: Int) throws -> Data {
+    static func read(_ handle: FileHandle, _ count: Int) throws -> Data {
         var data = Data()
         while data.count < count {
             guard let bytes = try handle.read(upToCount: count - data.count), !bytes.isEmpty else {
@@ -264,5 +292,9 @@ enum EngineZIP {
 
     private static func u32(_ data: Data, _ offset: Int) -> UInt32 {
         UInt32(Self.u16(data, offset)) | (UInt32(Self.u16(data, offset + 2)) << 16)
+    }
+
+    private static func u64(_ data: Data, _ offset: Int) -> UInt64 {
+        UInt64(Self.u32(data, offset)) | (UInt64(Self.u32(data, offset + 4)) << 32)
     }
 }

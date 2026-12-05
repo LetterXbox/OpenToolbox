@@ -2,12 +2,20 @@ import Compression
 import Darwin
 import Foundation
 import Testing
+import libzstd
 import zlib
 
 @testable import OpenToolboxCore
 
 @Suite("Engine catalog & archive extractors")
 struct EngineArchiveTests {
+    @Test func zstdBSDLicenseIsBundled() throws {
+        let url = try #require(Bundle.module.url(forResource: "zstd-LICENSE", withExtension: "txt"))
+        let notice = try String(contentsOf: url, encoding: .utf8)
+        #expect(notice.contains("BSD License"))
+        #expect(notice.contains("Redistribution and use in source and binary forms"))
+    }
+
     @Test func catalogEnginesAreAllPinnedForBothArchitectures() {
         #expect(EngineCatalog.all.count == 5)
         for manifest in EngineCatalog.all {
@@ -331,6 +339,174 @@ struct EngineArchiveTests {
             }
         }
     }
+
+    @Test func condaExtractsOnlySelectedPrefixesAndIgnoresOtherEntries() async throws {
+        try await withTemporaryDirectory { directory in
+            let gsBinary = Data("#!/bin/sh\necho gs\n".utf8)
+            let initFile = Data("%!PS init\n".utf8)
+            let tar = Self.makeTar(entries: [
+                (name: "lib/libgs.dylib", typeFlag: UInt8(ascii: "2"), data: Data()),
+                (name: "share/man/man1/gslj.1", typeFlag: UInt8(ascii: "1"), data: Data()),
+                (name: "bin/gs", typeFlag: UInt8(ascii: "0"), data: gsBinary),
+                (name: "bin/._gs", typeFlag: UInt8(ascii: "0"), data: Data([0x00, 0x05, 0x16, 0x07])),
+                (name: "bin/gsx", typeFlag: UInt8(ascii: "0"), data: Data(repeating: 0x41, count: 700)),
+                (name: "share/ghostscript/10.08.0/lib/", typeFlag: UInt8(ascii: "5"), data: Data()),
+                (name: "share/ghostscript/10.08.0/lib/gs_init.ps", typeFlag: UInt8(ascii: "0"), data: initFile),
+                (name: "share/doc/readme.txt", typeFlag: UInt8(ascii: "0"), data: Data("ignored".utf8)),
+            ])
+            let split = tar.count / 2
+            let zstd = try Self.compressZstd(tar.prefix(split)) + Self.compressZstd(tar.dropFirst(split))
+            let conda = Self.makeConda(members: [
+                (name: "metadata.json", data: Data("{\"conda_pkg_format_version\": 2}".utf8)),
+                (name: "pkg-test.tar.zst", data: zstd),
+                (name: "info-test.tar.zst", data: Data("info".utf8)),
+            ])
+            let (store, manifest) = try Self.condaStore(conda, in: directory)
+            _ = try await store.install(manifest)
+            let exe = try #require(store.executableURL(for: manifest))
+            #expect(FileManager.default.isExecutableFile(atPath: exe.path))
+            #expect(try Data(contentsOf: exe) == gsBinary)
+            let files = exe.deletingLastPathComponent().deletingLastPathComponent()
+            let initURL = files.appending(path: "share/ghostscript/10.08.0/lib/gs_init.ps")
+            #expect(try Data(contentsOf: initURL) == initFile)
+            for ignored in ["bin/gsx", "bin/._gs", "lib", "share/man", "share/doc"] {
+                #expect(!FileManager.default.fileExists(atPath: files.appending(path: ignored).path))
+            }
+        }
+    }
+
+    @Test func condaAcceptsStreamEndingOnOutputChunkBoundary() async throws {
+        try await withTemporaryDirectory { directory in
+            let gsBinary = Data(repeating: 0x47, count: 2 * 64 * 1_024 - 3 * 512)
+            let tar = Self.makeTar(entries: [(name: "bin/gs", typeFlag: UInt8(ascii: "0"), data: gsBinary)])
+            #expect(tar.count == 2 * 64 * 1_024)
+            let conda = Self.makeConda(members: [(name: "pkg-test.tar.zst", data: try Self.compressZstd(tar))])
+            let (store, manifest) = try Self.condaStore(conda, in: directory)
+            _ = try await store.install(manifest)
+            let exe = try #require(store.executableURL(for: manifest))
+            #expect(try Data(contentsOf: exe) == gsBinary)
+        }
+    }
+
+    @Test func condaRejectsLinksAndTraversalInsideSelectedPrefixes() async throws {
+        for badEntry in [
+            (name: "bin/gs", typeFlag: UInt8(ascii: "2"), data: Data()),
+            (name: "share/ghostscript/10.08.0/lib/gs_init.ps", typeFlag: UInt8(ascii: "1"), data: Data()),
+            (name: "share/ghostscript/10.08.0/../../../escape", typeFlag: UInt8(ascii: "0"), data: Data("x".utf8)),
+        ] {
+            try await withTemporaryDirectory { directory in
+                let tar = Self.makeTar(entries: [
+                    badEntry,
+                    (name: "bin/gsx", typeFlag: UInt8(ascii: "0"), data: Data("bin".utf8)),
+                ])
+                let conda = Self.makeConda(members: [(name: "pkg-test.tar.zst", data: try Self.compressZstd(tar))])
+                let (store, manifest) = try Self.condaStore(conda, in: directory)
+                await #expect(throws: EngineStoreError.self) {
+                    try await store.install(manifest)
+                }
+                #expect(store.executableURL(for: manifest) == nil)
+            }
+        }
+    }
+
+    @Test func condaRejectsCorruptContainersAndStreams() async throws {
+        let tar = Self.makeTar(entries: [(name: "bin/gs", typeFlag: UInt8(ascii: "0"), data: Data("gs".utf8))])
+        let zstd = try Self.compressZstd(tar)
+        let cases: [Data] = [
+            Self.makeConda(members: [(name: "pkg-test.tar.zst", data: zstd)], crcAdjustment: 1),
+            Self.makeConda(members: [(name: "pkg-test.tar.zst", data: zstd.dropLast(4))]),
+            Self.makeConda(members: [(name: "pkg-other.tar.zst", data: zstd)]),
+            Self.makeConda(members: [(name: "pkg-test.tar.zst/", data: Data())]),
+            Self.makeConda(members: [(name: "pkg-test.tar.zst", data: Data("not zstd".utf8))]),
+            Data("PK\u{3}\u{4} not a zip archive at all".utf8),
+        ]
+        for conda in cases {
+            try await withTemporaryDirectory { directory in
+                let (store, manifest) = try Self.condaStore(conda, in: directory)
+                await #expect(throws: EngineStoreError.invalidArchive) {
+                    try await store.install(manifest)
+                }
+            }
+        }
+    }
+
+    private static func condaStore(_ conda: Data, in directory: URL) throws -> (EngineStore, EngineManifest) {
+        let fixture = directory.appending(path: "test.conda")
+        try conda.write(to: fixture)
+        let url = URL(string: "https://downloads.example.invalid/test.conda")!
+        let store = EngineStore(
+            rootDirectory: directory.appending(path: "engines", directoryHint: .isDirectory),
+            downloader: LocalFileDownloader(files: [url: fixture])
+        )
+        let manifest = EngineManifest(
+            id: "conda-test",
+            displayName: "CondaTest",
+            summary: "Test",
+            license: "AGPL-3.0-or-later",
+            homepage: URL(string: "https://example.invalid")!,
+            version: "1.0",
+            artifacts: [
+                EngineArtifact(
+                    architecture: .current,
+                    url: url,
+                    sha256: HashGenerator.hash(conda, algorithm: .sha256),
+                    sizeBytes: Int64(conda.count),
+                    payload: .conda(
+                        packagePath: "pkg-test.tar.zst",
+                        executablePath: "bin/gs",
+                        includedPrefixes: ["./bin/gs", "share/ghostscript/10.08.0/"]
+                    )
+                )
+            ]
+        )
+        return (store, manifest)
+    }
+
+    private static func compressZstd(_ input: Data) throws -> Data {
+        var output = Data(count: ZSTD_compressBound(input.count))
+        let written = output.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { src in
+                ZSTD_compress(dst.baseAddress, dst.count, src.baseAddress, src.count, 3)
+            }
+        }
+        guard ZSTD_isError(written) == 0 else { throw EngineStoreError.invalidArchive }
+        return output.prefix(written)
+    }
+
+    /// Builds a stored-only ZIP the way conda's Python writer does: local headers carry ZIP64 sizes.
+    private static func makeConda(members: [(name: String, data: Data)], crcAdjustment: UInt32 = 0) -> Data {
+        var out = Data()
+        var central = Data()
+        for member in members {
+            let name = Data(member.name.utf8)
+            let crc = member.data.withUnsafeBytes { buffer in
+                UInt32(crc32(0, buffer.bindMemory(to: Bytef.self).baseAddress, uInt(buffer.count)))
+            } &+ crcAdjustment
+            let size = UInt32(member.data.count)
+            let offset = UInt32(out.count)
+            out.append(contentsOf: le32(0x04034b50) + le16(45) + le16(0) + le16(0) + le16(0) + le16(0x21))
+            out.append(contentsOf: le32(crc) + le32(UInt32.max) + le32(UInt32.max))
+            out.append(contentsOf: le16(UInt16(name.count)) + le16(20))
+            out.append(name)
+            out.append(contentsOf: le16(1) + le16(16) + le64(UInt64(size)) + le64(UInt64(size)))
+            out.append(member.data)
+            central.append(contentsOf: le32(0x02014b50) + le16(0x032d) + le16(45) + le16(0) + le16(0))
+            central.append(contentsOf: le16(0) + le16(0x21) + le32(crc) + le32(size) + le32(size))
+            central.append(contentsOf: le16(UInt16(name.count)) + le16(0) + le16(0) + le16(0) + le16(0))
+            central.append(contentsOf: le32(0o600 << 16) + le32(offset))
+            central.append(name)
+        }
+        let directoryStart = UInt32(out.count)
+        out.append(central)
+        out.append(contentsOf: le32(0x06054b50) + le16(0) + le16(0))
+        out.append(contentsOf: le16(UInt16(members.count)) + le16(UInt16(members.count)))
+        out.append(contentsOf: le32(UInt32(central.count)) + le32(directoryStart) + le16(0))
+        return out
+    }
+
+    private static func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xff), UInt8(v >> 8)] }
+    private static func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> ($0 * 8)) & 0xff) } }
+    private static func le64(_ v: UInt64) -> [UInt8] { (0..<8).map { UInt8((v >> ($0 * 8)) & 0xff) } }
 
     private final class LineRecorder: @unchecked Sendable {
         private let lock = NSLock()

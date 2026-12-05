@@ -51,6 +51,17 @@ struct V04ToolTests {
             #expect(discovered.genericResourceDir?.hasSuffix("/Resource/") == true)
             #expect(discovered.iccProfilesDir?.hasSuffix("/iccprofiles/") == true)
 
+            let condaBin = directory.appending(path: "conda/bin/gs")
+            let condaLib = directory.appending(path: "conda/share/ghostscript/10.08.0/lib")
+            try FileManager.default.createDirectory(at: condaLib, withIntermediateDirectories: true)
+            let condaResources = PDFCompressor.resources(for: condaBin)
+            #expect(condaResources.searchPaths == [condaLib.path])
+            #expect(condaResources.genericResourceDir == nil)
+            #expect(condaResources.iccProfilesDir == nil)
+            #expect(PDFCompressor.arguments(
+                input: sample, output: directory.appending(path: "conda.pdf"), preset: .ebook, resources: condaResources
+            ).contains("-I\(condaLib.path)"))
+
             let args = PDFCompressor.arguments(
                 input: sample,
                 output: directory.appending(path: "out.pdf"),

@@ -6,7 +6,7 @@ import Foundation
 /// Only this code creates filesystem entries; symlinks, hardlinks, and special files are refused.
 enum EngineTarXZ {
     private static let maxEntries = 4_096
-    private static let maxExpandedBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
+    static let maxExpandedBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
     private static let chunkSize = 64 * 1_024
     private static let blockSize = 512
 
@@ -76,16 +76,22 @@ enum EngineTarXZ {
         try Self.verify(directory, device: device, depth: 0, entries: &entries, bytes: &bytes)
     }
 
-    private struct TarParser {
+    /// Streaming tar reader. When `includedPrefixes` is set, entries outside those prefixes are skipped
+    /// without being written, and the total decompressed stream is capped at `maxStreamBytes`.
+    struct TarParser {
         private enum State {
             case header
             case fileBody(handle: FileHandle, remaining: Int64, padding: Int)
             case metadataBody(kind: UInt8, buffer: Data, remaining: Int, padding: Int)
             case skipPadding(remaining: Int)
+            case skipBytes(remaining: Int64)
             case trailer
         }
 
         let root: EngineDirectory
+        private let includedPrefixes: [String]?
+        private let maxStreamBytes: Int64
+        private var totalStreamBytes: Int64 = 0
         private var state: State = .header
         private var headerBuffer = Data()
         private var nextPAXPath: String?
@@ -96,11 +102,19 @@ enum EngineTarXZ {
         private var directories: Set<String> = []
         private var totalExpandedBytes: Int64 = 0
 
-        init(root: EngineDirectory) {
+        init(root: EngineDirectory, includedPrefixes: [String]? = nil,
+             maxStreamBytes: Int64 = EngineTarXZ.maxExpandedBytes) {
             self.root = root
+            self.includedPrefixes = includedPrefixes?.map { EngineTarXZ.normalizedPrefix($0) }
+            self.maxStreamBytes = maxStreamBytes
         }
 
         mutating func feed(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+            if includedPrefixes != nil {
+                let (newTotal, overflow) = totalStreamBytes.addingReportingOverflow(Int64(bytes.count))
+                guard !overflow, newTotal <= maxStreamBytes else { throw EngineStoreError.archiveLimitExceeded }
+                totalStreamBytes = newTotal
+            }
             var offset = 0
             while offset < bytes.count {
                 try Task.checkCancellation()
@@ -151,6 +165,12 @@ enum EngineTarXZ {
                     remaining -= take
                     state = remaining == 0 ? .header : .skipPadding(remaining: remaining)
 
+                case .skipBytes(var remaining):
+                    let take = Int(min(remaining, Int64(bytes.count - offset)))
+                    offset += take
+                    remaining -= Int64(take)
+                    state = remaining == 0 ? .header : .skipBytes(remaining: remaining)
+
                 case .trailer:
                     for index in offset..<bytes.count {
                         guard bytes[index] == 0 else { throw EngineStoreError.invalidArchive }
@@ -166,7 +186,7 @@ enum EngineTarXZ {
                 guard headerBuffer.isEmpty else { throw EngineStoreError.invalidArchive }
             case .trailer:
                 break
-            case .fileBody, .metadataBody, .skipPadding:
+            case .fileBody, .metadataBody, .skipPadding, .skipBytes:
                 throw EngineStoreError.invalidArchive
             }
             guard nextPAXPath == nil, nextPAXSize == nil, nextLongName == nil else {
@@ -227,6 +247,10 @@ enum EngineTarXZ {
 
             let isDirectory = typeFlag == UInt8(ascii: "5")
             let isRegular = typeFlag == 0 || typeFlag == UInt8(ascii: "0")
+            if let includedPrefixes, !Self.isIncluded(rawPath, in: includedPrefixes) {
+                try skipExcludedEntry(typeFlag: typeFlag, size: size, padding: padding)
+                return
+            }
             guard isDirectory || isRegular else { throw EngineStoreError.unsafeArchivePath(rawPath) }
 
             let cleaned = Self.stripLeadingDotSlash(rawPath, stripTrailingSlash: isDirectory)
@@ -277,6 +301,20 @@ enum EngineTarXZ {
             } else {
                 state = .fileBody(handle: handle, remaining: size, padding: padding)
             }
+        }
+
+        private static func isIncluded(_ rawPath: String, in prefixes: [String]) -> Bool {
+            let path = EngineTarXZ.normalizedPrefix(rawPath)
+            guard !path.isEmpty, !(path.split(separator: "/").last ?? "").hasPrefix("._") else { return false }
+            return prefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
+
+        private mutating func skipExcludedEntry(typeFlag: UInt8, size: Int64, padding: Int) throws {
+            let hasBody = typeFlag == 0 || typeFlag == UInt8(ascii: "0") || typeFlag == UInt8(ascii: "7")
+            guard hasBody || size == 0 else { throw EngineStoreError.invalidArchive }
+            let (total, overflow) = size.addingReportingOverflow(Int64(padding))
+            guard !overflow else { throw EngineStoreError.invalidArchive }
+            state = total > 0 ? .skipBytes(remaining: total) : .header
         }
 
         private mutating func consumeMetadata(kind: UInt8, data: Data) throws {
@@ -360,7 +398,15 @@ enum EngineTarXZ {
         }
     }
 
-    private static func verify(
+    static func normalizedPrefix(_ path: String) -> String {
+        var value = path
+        while value.hasPrefix("./") { value.removeFirst(2) }
+        if value == "." { return "" }
+        while value.hasSuffix("/") { value.removeLast() }
+        return value
+    }
+
+    static func verify(
         _ directory: EngineDirectory,
         device: dev_t,
         depth: Int,

@@ -281,6 +281,13 @@ public final class EngineStore: Sendable {
                 try checkpoint(.didExtractChunk)
                 try Task.checkCancellation()
             }
+        case .conda(let packagePath, _, let includedPrefixes):
+            try EngineConda.extract(
+                download, size: actualSize, packagePath: packagePath, includedPrefixes: includedPrefixes, into: files
+            ) {
+                try checkpoint(.didExtractChunk)
+                try Task.checkCancellation()
+            }
         }
         let executable: FileHandle
         do {

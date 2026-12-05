@@ -9,6 +9,13 @@ import zlib
 
 @Suite("Engine catalog & archive extractors")
 struct EngineArchiveTests {
+    @Test func zstdBSDLicenseIsBundled() throws {
+        let url = try #require(Bundle.module.url(forResource: "zstd-LICENSE", withExtension: "txt"))
+        let notice = try String(contentsOf: url, encoding: .utf8)
+        #expect(notice.contains("BSD License"))
+        #expect(notice.contains("Redistribution and use in source and binary forms"))
+    }
+
     @Test func catalogEnginesAreAllPinnedForBothArchitectures() {
         #expect(EngineCatalog.all.count == 5)
         for manifest in EngineCatalog.all {

@@ -2,7 +2,7 @@
 
 ## Signing, platforms, and updates
 
-- **Ad-hoc signing.** Releases are not notarized with an Apple Developer ID, so first launch requires **Open Anyway** in **System Settings → Privacy & Security**. Because the signature is ad-hoc, it proves the app bundle is intact rather than publisher identity, and trust in an update rests on the GitHub release. After an update, macOS may prompt again for **Screen Recording**, **Microphone**, **Speech Recognition**, **Location**, and **Local Network** permissions.
+- **Upgrading from v0.5.1 or earlier.** Releases from v0.5.2 onward are signed with an Apple Developer ID and notarized by Apple, so macOS preserves privacy permissions across future updates. Updating from an ad-hoc release (v0.5.1 or earlier) to v0.5.2 changes the app's signing identity once, so macOS may ask one more time for **Screen Recording**, **Microphone**, **Speech Recognition**, **Location**, and **Local Network** permissions.
 - **Intel Macs untested.** The universal disk image includes Intel code, but releases are tested only on Apple silicon.
 - **Read-only or translocated app locations.** If OpenToolbox cannot write to its own folder or runs from a temporary location, the update window links to GitHub Releases instead of self-updating.
 - **Updates apply on restart or quit.** While OpenToolbox stays running in the menu bar, a ready update waits until you choose **Restart to Update** or quit.

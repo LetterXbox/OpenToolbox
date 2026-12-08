@@ -39,7 +39,7 @@ Requires **macOS 15 or later** (universal build; tested on Apple silicon only).
 
 1. Download `OpenToolbox-<version>-macOS-universal.dmg` from [Releases](https://github.com/LetterXbox/OpenToolbox/releases) and open it.
 2. Drag **OpenToolbox** into **Applications**.
-3. Open **OpenToolbox**. Because releases are ad-hoc signed rather than notarized with an Apple Developer ID, click **Done** on the first-launch warning, then open **System Settings → Privacy & Security** and click **Open Anyway**. You only need to do this once per version.
+3. Open **OpenToolbox** and click **Open** when macOS asks you to confirm an app downloaded from the internet. Releases are signed with an Apple Developer ID and notarized by Apple.
 
 To verify a download against the SHA-256 digest shown on the release page, run:
 
@@ -47,7 +47,7 @@ To verify a download against the SHA-256 digest shown on the release page, run:
 shasum -a 256 OpenToolbox-<version>-macOS-universal.dmg
 ```
 
-**Updates.** Choose **OpenToolbox → Check for Updates…** to check GitHub Releases manually, or opt in to daily checks, automatic downloads, or pre-release test builds in **Settings → Updates** (all off by default on full releases). OpenToolbox verifies each download's GitHub SHA-256 digest, bundle identifier, version, and code signature before staging it, and installs ready updates when you restart or quit (or choose **Restart to Update** in the menu bar).
+**Updates.** Choose **OpenToolbox → Check for Updates…** to check GitHub Releases manually, or opt in to daily checks, automatic downloads, or pre-release test builds in **Settings → Updates** (all off by default on full releases). Before staging an update, OpenToolbox checks the GitHub SHA-256 digest, bundle identifier, version, and Developer ID signature (matching the installed app's Team ID and Hardened Runtime on every architecture). Ready updates install when you restart or quit, or when you choose **Restart to Update** in the menu bar.
 
 ## Tools
 
@@ -97,7 +97,7 @@ Requires **macOS 15 or later** and **Xcode 26 or later** (Swift 6 toolchain and 
 swift build                       # build the core library and app
 swift test                        # run unit tests
 swift run OpenToolbox             # launch the app
-scripts/package-app.sh <version>  # build .app, .dmg, and .sha256 in .build/release-app/dist/
+scripts/package-app.sh <version>  # build an ad-hoc .app, .dmg, and .sha256 in .build/release-app/dist/
 ```
 
 You can also open `Package.swift` in Xcode and run the `OpenToolbox` scheme. The codebase is organized into `Sources/OpenToolboxCore` (UI-free tools, catalog, and engine manager), `Sources/OpenToolboxApp` (SwiftUI shell and tool views), and `Tests/` (offline unit tests).

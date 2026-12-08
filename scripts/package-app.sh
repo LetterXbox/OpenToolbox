@@ -104,7 +104,8 @@ plutil -lint "$ENTITLEMENTS" >/dev/null
 
 if [ -n "$SIGN_IDENTITY" ]; then
     identities="$(security find-identity -v -p codesigning)"
-    matched_identities="$(printf '%s\n' "$identities" | awk -v id="$SIGN_IDENTITY" '
+    matched_identities="$(printf '%s\n' "$identities" | SIGN_ID="$SIGN_IDENTITY" awk '
+        BEGIN { id = ENVIRON["SIGN_ID"] }
         match($0, /"[^"]+"/) {
             name = substr($0, RSTART + 1, RLENGTH - 2)
             hash = $2
@@ -314,8 +315,10 @@ if [ -n "$SIGN_IDENTITY" ]; then
 
     entitlements_out="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
     for key in com.apple.security.device.audio-input com.apple.security.personal-information.location; do
-        if ! grep -q "<key>$key</key>" <<<"$entitlements_out"; then
-            echo "error: signed app is missing required entitlement $key" >&2
+        escaped_key="${key//./\\.}"
+        value="$(plutil -extract "$escaped_key" raw - <<<"$entitlements_out" 2>/dev/null || true)"
+        if [ "$value" != "true" ]; then
+            echo "error: signed app is missing required entitlement $key=true" >&2
             exit 1
         fi
     done

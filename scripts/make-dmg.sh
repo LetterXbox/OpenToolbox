@@ -97,7 +97,8 @@ fi
 
 if [ -n "$SIGN_IDENTITY" ]; then
     identities="$(security find-identity -v -p codesigning)"
-    matched_identities="$(printf '%s\n' "$identities" | awk -v id="$SIGN_IDENTITY" '
+    matched_identities="$(printf '%s\n' "$identities" | SIGN_ID="$SIGN_IDENTITY" awk '
+        BEGIN { id = ENVIRON["SIGN_ID"] }
         match($0, /"[^"]+"/) {
             name = substr($0, RSTART + 1, RLENGTH - 2)
             hash = $2

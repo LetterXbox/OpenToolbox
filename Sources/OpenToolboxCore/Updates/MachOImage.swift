@@ -22,18 +22,19 @@ enum MachOImage {
         return uuid(in: UnsafeRawBufferPointer(start: raw + headerSize, count: Int(size)), commands: count)
     }
 
-    /// The build identifiers of every architecture in the executable open as `handle`.
-    static func uuids(of handle: FileHandle) -> [UUID] {
-        guard let head = read(handle, at: 0, count: 8), head.count == 8 else { return [] }
+    /// Byte offsets of every architecture slice in the 64-bit Mach-O executable open as `handle`.
+    /// Returns `[nil]` for a thin binary, non-empty byte offsets for a universal binary, or `nil` when unreadable.
+    static func sliceOffsets(of handle: FileHandle) -> [UInt64?]? {
+        guard let head = read(handle, at: 0, count: 8), head.count == 8 else { return nil }
         let magic = head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
-        if magic == thinMagic { return slice(handle, at: 0).map { [$0] } ?? [] }
+        if magic == thinMagic { return [nil] }
         let bigMagic = UInt32(bigEndian: magic)
-        guard bigMagic == fatMagic || bigMagic == fatMagic64 else { return [] }
+        guard bigMagic == fatMagic || bigMagic == fatMagic64 else { return nil }
         let count = Int(UInt32(bigEndian: head.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }))
-        guard count > 0, count <= maximumArchitectures else { return [] }
+        guard count > 0, count <= maximumArchitectures else { return nil }
         let entrySize = bigMagic == fatMagic64 ? 32 : 20
-        guard let table = read(handle, at: 8, count: count * entrySize), table.count == count * entrySize else { return [] }
-        let offsets: [UInt64] = table.withUnsafeBytes { bytes in
+        guard let table = read(handle, at: 8, count: count * entrySize), table.count == count * entrySize else { return nil }
+        return table.withUnsafeBytes { bytes in
             (0..<count).map { index in
                 let base = index * entrySize + 8
                 if bigMagic == fatMagic64 {
@@ -42,7 +43,12 @@ enum MachOImage {
                 return UInt64(UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: base, as: UInt32.self)))
             }
         }
-        return offsets.compactMap { slice(handle, at: $0) }
+    }
+
+    /// The build identifiers of every architecture in the executable open as `handle`.
+    static func uuids(of handle: FileHandle) -> [UUID] {
+        guard let offsets = sliceOffsets(of: handle) else { return [] }
+        return offsets.compactMap { slice(handle, at: $0 ?? 0) }
     }
 
     private static func slice(_ handle: FileHandle, at offset: UInt64) -> UUID? {

@@ -32,19 +32,23 @@ Run the release review (GPT-6.2 Astra, high effort) on the release commit and re
 
 ## 4. Package
 
-On a Mac with Xcode 26 or later, from a clean checkout of the release commit:
+On a Mac with Xcode 26 or later, a `Developer ID Application` certificate in the login keychain, and a stored `xcrun notarytool` keychain profile, run from a clean checkout of the release commit:
 
 ```sh
 swift test
-scripts/package-app.sh <version> <build-number>
+OPENTOOLBOX_SIGN_IDENTITY="Developer ID Application: <Name> (<TeamID>)" \
+OPENTOOLBOX_NOTARY_PROFILE="<keychain-profile>" \
+scripts/package-app.sh --release <version> <build-number>
 ```
 
-The script builds a universal, ad-hoc signed `OpenToolbox.app`. Its output is in `.build/release-app/dist/`:
+`--release` builds a universal `OpenToolbox.app`, signs it with Hardened Runtime (`--options runtime --timestamp`) and `scripts/OpenToolbox.entitlements`, notarizes and staples the app, wraps it in a drag-to-Applications disk image via `scripts/make-dmg.sh`, signs, notarizes, and staples the disk image, verifies Gatekeeper (`spctl`) and stapling on both, and writes the `.sha256` file last. Its output is in `.build/release-app/dist/`:
 - `OpenToolbox.app`;
-- `OpenToolbox-<version>-macOS-universal.dmg`, a drag-to-Applications disk image made by `scripts/make-dmg.sh` from that app;
+- `OpenToolbox-<version>-macOS-universal.dmg`;
 - the disk image's `.sha256` file.
 
-`make-dmg.sh` checks that the app inside the disk image is identical to the built app and validly signed. Before publishing, mount that exact disk image, copy the app to a fresh folder, launch it, and confirm it opens with no crash.
+For local contributor builds without a Developer ID certificate, run `scripts/package-app.sh <version> <build-number>` without signing environment variables to produce an ad-hoc signed bundle and unsigned disk image. Pass `--skip-notarize` with `OPENTOOLBOX_SIGN_IDENTITY` to test Hardened Runtime signing locally without submitting to Apple's notary service.
+
+`make-dmg.sh` checks that the app inside the disk image is identical to the built app, validly signed, and (for notarized builds) stapled. Before publishing, mount that exact disk image, copy the app to a fresh folder, confirm `spctl -a -t exec -vv` accepts it, launch it, and confirm it opens with no crash.
 
 ## 5. Publish
 

@@ -803,6 +803,101 @@ struct UpdateTests {
         }
     }
 
+    @Test func universalSlicesReportPerArchitectureRuntimeFlags() async throws {
+        try await withTemporaryDirectory { root in
+            let runner = SystemUpdateCommandRunner()
+            let source = root.appending(path: "main.c")
+            try Data("int main(void) { return 0; }\n".utf8).write(to: source)
+            let arm64Exe = root.appending(path: "app-arm64")
+            let x86Exe = root.appending(path: "app-x86_64")
+            _ = try await runner.run("/usr/bin/xcrun", arguments: [
+                "clang", "-arch", "arm64", source.path, "-o", arm64Exe.path,
+            ])
+            _ = try await runner.run("/usr/bin/xcrun", arguments: [
+                "clang", "-arch", "x86_64", source.path, "-o", x86Exe.path,
+            ])
+
+            let armDir = root.appending(path: "arm", directoryHint: .isDirectory)
+            let x86Dir = root.appending(path: "x86", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: armDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: x86Dir, withIntermediateDirectories: true)
+            let armApp = try Self.makeApp(in: armDir, version: "0.2.0", executable: arm64Exe)
+            let x86App = try Self.makeApp(in: x86Dir, version: "0.2.0", executable: x86Exe)
+
+            _ = try await runner.run("/usr/bin/codesign", arguments: [
+                "--force", "--options", "runtime", "--sign", "-", armApp.path,
+            ])
+            _ = try await runner.run("/usr/bin/codesign", arguments: [
+                "--force", "--sign", "-", x86App.path,
+            ])
+
+            let mixedExe = root.appending(path: "mixed-universal")
+            _ = try await runner.run("/usr/bin/lipo", arguments: [
+                "-create",
+                armApp.appending(path: "Contents/MacOS/OpenToolbox").path,
+                x86App.appending(path: "Contents/MacOS/OpenToolbox").path,
+                "-output", mixedExe.path,
+            ])
+            let mixedApp = armApp
+            let mixedTarget = mixedApp.appending(path: "Contents/MacOS/OpenToolbox")
+            try FileManager.default.removeItem(at: mixedTarget)
+            try FileManager.default.moveItem(at: mixedExe, to: mixedTarget)
+
+            var staticCode: SecStaticCode?
+            #expect(SecStaticCodeCreateWithPath(mixedApp as CFURL, [], &staticCode) == errSecSuccess)
+            let checks = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+            #expect(SecStaticCodeCheckValidity(try #require(staticCode), checks, nil) == errSecSuccess)
+
+            let mixedSlices = try #require(UpdateInstaller.sliceSigningInfos(of: mixedApp))
+            #expect(mixedSlices.count == 2)
+            #expect(mixedSlices.filter(\.hasHardenedRuntime).count == 1)
+            #expect(mixedSlices.filter { !$0.hasHardenedRuntime }.count == 1)
+
+            _ = try await runner.run("/usr/bin/codesign", arguments: [
+                "--force", "--options", "runtime", "--sign", "-", mixedApp.path,
+            ])
+            let uniformSlices = try #require(UpdateInstaller.sliceSigningInfos(of: mixedApp))
+            #expect(uniformSlices.count == 2)
+            #expect(uniformSlices.allSatisfy(\.hasHardenedRuntime))
+        }
+    }
+
+    @Test func sliceSignatureClassificationEnforcesAllSlicesAndClasses() {
+        let bundleID = UpdateFeed.bundleIdentifier
+        let runtimeFlag = SecCodeSignatureFlags.runtime.rawValue
+        let adHocFlag = SecCodeSignatureFlags.adhoc.rawValue
+
+        let devSliceRuntime = UpdateInstaller.SliceSigningInfo(
+            identifier: bundleID, teamIdentifier: "TEAM123456", flags: runtimeFlag)
+        let devSliceNoRuntime = UpdateInstaller.SliceSigningInfo(
+            identifier: bundleID, teamIdentifier: "TEAM123456", flags: 0)
+        let otherTeamSlice = UpdateInstaller.SliceSigningInfo(
+            identifier: bundleID, teamIdentifier: "OTHER99999", flags: runtimeFlag)
+        let adHocSlice = UpdateInstaller.SliceSigningInfo(
+            identifier: bundleID, teamIdentifier: nil, flags: adHocFlag)
+        let appleDevSlice = UpdateInstaller.SliceSigningInfo(
+            identifier: bundleID, teamIdentifier: "8X95AZ86XA", flags: 0)
+
+        #expect(
+            UpdateInstaller.developerIDTeamIdentifier(
+                in: [devSliceRuntime, devSliceRuntime], bundleIdentifier: bundleID, requireRuntime: true)
+                == "TEAM123456")
+        #expect(
+            UpdateInstaller.developerIDTeamIdentifier(
+                in: [devSliceRuntime, devSliceNoRuntime], bundleIdentifier: bundleID, requireRuntime: true) == nil)
+        #expect(
+            UpdateInstaller.developerIDTeamIdentifier(
+                in: [devSliceRuntime, otherTeamSlice], bundleIdentifier: bundleID, requireRuntime: true) == nil)
+        #expect(
+            UpdateInstaller.developerIDTeamIdentifier(
+                in: [devSliceRuntime, adHocSlice], bundleIdentifier: bundleID, requireRuntime: true) == nil)
+
+        #expect(UpdateInstaller.areAllSlicesAdHoc([adHocSlice, adHocSlice], bundleIdentifier: bundleID))
+        #expect(!UpdateInstaller.areAllSlicesAdHoc([adHocSlice, appleDevSlice], bundleIdentifier: bundleID))
+        #expect(!UpdateInstaller.areAllSlicesAdHoc([appleDevSlice, appleDevSlice], bundleIdentifier: bundleID))
+        #expect(!UpdateInstaller.areAllSlicesAdHoc([], bundleIdentifier: bundleID))
+    }
+
     static func installedApp(in folder: URL, version: String) async throws -> InstalledApp {
         let app = try makeApp(in: folder, version: version)
         try await sign(app)

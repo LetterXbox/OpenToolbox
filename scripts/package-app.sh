@@ -43,12 +43,29 @@ done
 VERSION="$1"
 BUILD_NUMBER="${2:-1}"
 
+case "$VERSION" in
+    -*)
+        echo "error: option $VERSION must appear before <version>" >&2
+        usage
+        ;;
+esac
+case "$BUILD_NUMBER" in
+    -*)
+        echo "error: option $BUILD_NUMBER must appear before <version>" >&2
+        usage
+        ;;
+esac
+
 if [ "$RELEASE_MODE" -eq 1 ] && [ "$SKIP_NOTARIZE" -eq 1 ]; then
     echo "error: --release and --skip-notarize cannot be combined" >&2
     exit 1
 fi
 if ! [[ "$VERSION" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-(alpha|beta|rc)\.[1-9][0-9]{0,3})?$ ]]; then
     echo "error: version must look like 0.4.0, or 0.4.0-beta.1 for a test build (alpha, beta or rc)" >&2
+    exit 1
+fi
+if ! [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,8}(\.[0-9]{1,9}){0,2}$ ]]; then
+    echo "error: build number must be a positive integer or dotted numeric version (for example 1 or 20)" >&2
     exit 1
 fi
 

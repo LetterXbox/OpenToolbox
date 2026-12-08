@@ -42,6 +42,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "$#" -le 1 ] || usage
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        -*)
+            echo "error: option $1 must appear before [version]" >&2
+            usage
+            ;;
+    esac
+fi
 
 if [ "$RELEASE_MODE" -eq 1 ] && [ "$SKIP_NOTARIZE" -eq 1 ]; then
     echo "error: --release and --skip-notarize cannot be combined" >&2

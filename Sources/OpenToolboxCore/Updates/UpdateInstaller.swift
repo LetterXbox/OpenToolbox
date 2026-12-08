@@ -486,7 +486,7 @@ public struct UpdateInstaller: Sendable {
 
     static func developerIDRequirementString(bundleIdentifier: String, teamIdentifier: String) -> String? {
         guard isValidSigningIdentifier(bundleIdentifier), isValidTeamIdentifier(teamIdentifier) else { return nil }
-        return "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
+        return "\(developerIDBaseRequirementString) and identifier \"\(bundleIdentifier)\" and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
     }
 
     private static func requirement(from string: String) -> SecRequirement? {
@@ -510,6 +510,96 @@ public struct UpdateInstaller: Sendable {
         }
     }
 
+    struct SliceSigningInfo: Equatable, Sendable {
+        let identifier: String
+        let teamIdentifier: String?
+        let flags: UInt32
+
+        var hasHardenedRuntime: Bool {
+            (flags & SecCodeSignatureFlags.runtime.rawValue) != 0
+        }
+
+        var isAdHoc: Bool {
+            (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
+        }
+    }
+
+    private static func executableSliceOffsets(of app: URL) -> [UInt64?]? {
+        let plist = app.appending(path: "Contents/Info.plist")
+        guard let data = readRegularFile(plist),
+            let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            let name = info["CFBundleExecutable"] as? String, !name.isEmpty, !name.contains("/")
+        else { return nil }
+        let descriptor = open(
+            app.appending(path: "Contents/MacOS/\(name)").path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var status = stat()
+        guard fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+        return MachOImage.sliceOffsets(of: handle)
+    }
+
+    static func sliceSigningInfos(of app: URL, defaultCode: SecStaticCode? = nil) -> [SliceSigningInfo]? {
+        guard let offsets = executableSliceOffsets(of: app), !offsets.isEmpty else { return nil }
+        var slices: [SliceSigningInfo] = []
+        slices.reserveCapacity(offsets.count)
+        for offset in offsets {
+            let sliceCode: SecStaticCode
+            if let offset {
+                let attributes: NSDictionary = [kSecCodeAttributeUniversalFileOffset as String: NSNumber(value: offset)]
+                var created: SecStaticCode?
+                guard SecStaticCodeCreateWithPathAndAttributes(app as CFURL, [], attributes, &created) == errSecSuccess,
+                    let created
+                else { return nil }
+                sliceCode = created
+            } else if let defaultCode {
+                sliceCode = defaultCode
+            } else {
+                var created: SecStaticCode?
+                guard SecStaticCodeCreateWithPath(app as CFURL, [], &created) == errSecSuccess, let created else {
+                    return nil
+                }
+                sliceCode = created
+            }
+            var information: CFDictionary?
+            guard SecCodeCopySigningInformation(sliceCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
+                == errSecSuccess,
+                let dictionary = information as NSDictionary?,
+                let identifier = dictionary[kSecCodeInfoIdentifier as String] as? String
+            else { return nil }
+            let teamID = dictionary[kSecCodeInfoTeamIdentifier as String] as? String
+            let flags = (dictionary[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+            slices.append(SliceSigningInfo(identifier: identifier, teamIdentifier: teamID, flags: flags))
+        }
+        return slices
+    }
+
+    static func developerIDTeamIdentifier(
+        in slices: [SliceSigningInfo],
+        bundleIdentifier: String,
+        expectedTeamID: String? = nil,
+        requireRuntime: Bool
+    ) -> String? {
+        guard let firstTeam = slices.first?.teamIdentifier, isValidTeamIdentifier(firstTeam) else { return nil }
+        let targetTeam = expectedTeamID ?? firstTeam
+        guard targetTeam == firstTeam else { return nil }
+        let allMatch = slices.allSatisfy { slice in
+            slice.identifier == bundleIdentifier
+                && slice.teamIdentifier == targetTeam
+                && !slice.isAdHoc
+                && (!requireRuntime || slice.hasHardenedRuntime)
+        }
+        return allMatch ? targetTeam : nil
+    }
+
+    static func areAllSlicesAdHoc(_ slices: [SliceSigningInfo], bundleIdentifier: String) -> Bool {
+        !slices.isEmpty && slices.allSatisfy { slice in
+            slice.identifier == bundleIdentifier
+                && slice.isAdHoc
+                && (slice.teamIdentifier == nil || slice.teamIdentifier?.isEmpty == true)
+        }
+    }
+
     static func installedVerification(at app: URL, bundleIdentifier: String) -> UpdateSignatureVerification? {
         guard let idReqString = identifierRequirementString(bundleIdentifier: bundleIdentifier),
             let idRequirement = requirement(from: idReqString)
@@ -517,26 +607,17 @@ public struct UpdateInstaller: Sendable {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
         guard SecStaticCodeCheckValidity(code, strictChecks, idRequirement) == errSecSuccess else { return nil }
-        var information: CFDictionary?
-        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
-            == errSecSuccess,
-            let dictionary = information as NSDictionary?,
-            dictionary[kSecCodeInfoIdentifier as String] as? String == bundleIdentifier
-        else { return nil }
+        guard let slices = sliceSigningInfos(of: app, defaultCode: code) else { return nil }
 
-        if let baseRequirement = requirement(from: developerIDBaseRequirementString),
-            SecStaticCodeCheckValidity(code, strictChecks, baseRequirement) == errSecSuccess
+        if let teamID = developerIDTeamIdentifier(in: slices, bundleIdentifier: bundleIdentifier, requireRuntime: false),
+            let devReqString = developerIDRequirementString(bundleIdentifier: bundleIdentifier, teamIdentifier: teamID),
+            let devRequirement = requirement(from: devReqString),
+            SecStaticCodeCheckValidity(code, strictChecks, devRequirement) == errSecSuccess
         {
-            guard let teamID = dictionary[kSecCodeInfoTeamIdentifier as String] as? String,
-                isValidTeamIdentifier(teamID)
-            else { return nil }
             return .developerID(teamIdentifier: teamID)
         }
 
-        let flags = (dictionary[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
-        let isAdHoc = (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
-        let teamID = dictionary[kSecCodeInfoTeamIdentifier as String] as? String
-        guard isAdHoc, teamID == nil || teamID?.isEmpty == true else { return nil }
+        guard areAllSlicesAdHoc(slices, bundleIdentifier: bundleIdentifier) else { return nil }
         return .adHocCompatible
     }
 
@@ -547,30 +628,48 @@ public struct UpdateInstaller: Sendable {
         bundleIdentifier: String = UpdateFeed.bundleIdentifier,
         verification: UpdateSignatureVerification = .adHocCompatible
     ) -> Data? {
-        let reqString: String?
-        switch verification {
-        case .developerID(let teamID):
-            reqString = developerIDRequirementString(bundleIdentifier: bundleIdentifier, teamIdentifier: teamID)
-        case .adHocCompatible:
-            reqString = identifierRequirementString(bundleIdentifier: bundleIdentifier)
-        }
-        guard let reqString, let secRequirement = requirement(from: reqString) else { return nil }
+        guard let idReqString = identifierRequirementString(bundleIdentifier: bundleIdentifier),
+            let idRequirement = requirement(from: idReqString)
+        else { return nil }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
-        guard SecStaticCodeCheckValidity(code, strictChecks, secRequirement) == errSecSuccess else { return nil }
+
+        switch verification {
+        case .developerID(let expectedTeamID):
+            guard let reqString = developerIDRequirementString(
+                    bundleIdentifier: bundleIdentifier, teamIdentifier: expectedTeamID),
+                let devRequirement = requirement(from: reqString),
+                SecStaticCodeCheckValidity(code, strictChecks, devRequirement) == errSecSuccess,
+                let slices = sliceSigningInfos(of: app, defaultCode: code),
+                developerIDTeamIdentifier(
+                    in: slices, bundleIdentifier: bundleIdentifier,
+                    expectedTeamID: expectedTeamID, requireRuntime: true) == expectedTeamID
+            else { return nil }
+        case .adHocCompatible:
+            guard SecStaticCodeCheckValidity(code, strictChecks, idRequirement) == errSecSuccess,
+                let slices = sliceSigningInfos(of: app, defaultCode: code)
+            else { return nil }
+            let isValidDeveloperID: Bool
+            if let teamID = developerIDTeamIdentifier(
+                in: slices, bundleIdentifier: bundleIdentifier, requireRuntime: true),
+                let reqString = developerIDRequirementString(bundleIdentifier: bundleIdentifier, teamIdentifier: teamID),
+                let devRequirement = requirement(from: reqString)
+            {
+                isValidDeveloperID = SecStaticCodeCheckValidity(code, strictChecks, devRequirement) == errSecSuccess
+            } else {
+                isValidDeveloperID = false
+            }
+            guard isValidDeveloperID || areAllSlicesAdHoc(slices, bundleIdentifier: bundleIdentifier) else {
+                return nil
+            }
+        }
+
         var information: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
             == errSecSuccess,
             let dictionary = information as NSDictionary?,
             dictionary[kSecCodeInfoIdentifier as String] as? String == bundleIdentifier
         else { return nil }
-
-        if case .developerID(let expectedTeamID) = verification {
-            let flags = (dictionary[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
-            guard (flags & SecCodeSignatureFlags.runtime.rawValue) != 0,
-                dictionary[kSecCodeInfoTeamIdentifier as String] as? String == expectedTeamID
-            else { return nil }
-        }
         return dictionary[kSecCodeInfoUnique as String] as? Data
     }
 

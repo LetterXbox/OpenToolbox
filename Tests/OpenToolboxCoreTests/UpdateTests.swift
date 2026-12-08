@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 
 @testable import OpenToolboxCore
@@ -194,7 +195,7 @@ struct UpdateTests {
 
     @Test func installSwapsStagedAppAndRemovesOldCopy() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             try UpdateInstaller(workRoot: root.appending(path: "work")).install(prepared)
             #expect(UpdateInstaller.bundleInfo(at: installed.url)?.version == AppVersion("0.2.0"))
@@ -204,7 +205,7 @@ struct UpdateTests {
 
     @Test func installPutsTheOldAppBackWhenTheUpdateChangesDuringTheSwap() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             let executable = prepared.stagedApp.appending(path: "Contents/MacOS/OpenToolbox")
             var installer = UpdateInstaller(workRoot: root.appending(path: "work"))
@@ -240,7 +241,7 @@ struct UpdateTests {
 
     @Test func installRefusesUnexpectedStagedPaths() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             let other = root.appending(path: "Other.app", directoryHint: .isDirectory)
             try FileManager.default.copyItem(at: prepared.stagedApp, to: other)
@@ -257,7 +258,7 @@ struct UpdateTests {
 
     @Test func installLeavesAReplacedDestinationInPlace() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             let moved = root.appending(path: "Moved.app", directoryHint: .isDirectory)
             try FileManager.default.moveItem(at: installed.url, to: moved)
@@ -274,7 +275,7 @@ struct UpdateTests {
 
     @Test func installLeavesAnInstalledAppChangedInPlaceAlone() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             let executable = installed.url.appending(path: "Contents/MacOS/OpenToolbox")
             try FileManager.default.removeItem(at: executable)
@@ -292,7 +293,7 @@ struct UpdateTests {
 
     @Test func prepareRefusesAnAppReplacedSinceLaunch() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             try FileManager.default.removeItem(at: installed.url)
             try Self.makeApp(in: root, version: "0.1.0")
             let image = try await Self.makeDiskImage(in: root, version: "0.2.0")
@@ -314,7 +315,7 @@ struct UpdateTests {
 
     @Test func installRefusesAStagedAppChangedAfterVerification() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
             let installer = UpdateInstaller(workRoot: root.appending(path: "work"))
             let executable = prepared.stagedApp.appending(path: "Contents/MacOS/OpenToolbox")
@@ -331,7 +332,7 @@ struct UpdateTests {
 
     @Test func installRefusesAStagedAppMissingAnArchitecture() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let universal = try await Self.makeUniversalExecutable(in: root)
             let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0", executable: universal)
             let executable = prepared.stagedApp.appending(path: "Contents/MacOS/OpenToolbox")
@@ -374,7 +375,7 @@ struct UpdateTests {
 
     @Test func checksumMismatchStopsBeforeMounting() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let image = root.appending(path: "fake.dmg")
             try Data(repeating: 7, count: 64).write(to: image)
             let update = Self.update(version: "0.2.0", image: image, sha256: String(repeating: "0", count: 64))
@@ -394,7 +395,7 @@ struct UpdateTests {
         try await withTemporaryDirectory { root in
             let installDir = root.appending(path: "Applications", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: installDir, withIntermediateDirectories: true)
-            let installed = try Self.installedApp(in: installDir, version: "0.1.0")
+            let installed = try await Self.installedApp(in: installDir, version: "0.1.0")
             let image = try await Self.makeDiskImage(in: root, version: "0.2.0")
             let update = Self.update(version: "0.2.0", image: image,
                 sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
@@ -416,7 +417,7 @@ struct UpdateTests {
     @Test(arguments: ["0.3.0", "0.2"])
     func diskImageWithWrongVersionIsRejected(imageVersion: String) async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let image = try await Self.makeDiskImage(in: root, version: imageVersion)
             let update = Self.update(version: "0.2.0", image: image,
                 sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
@@ -434,7 +435,7 @@ struct UpdateTests {
 
     @Test func cancellingAfterMountingDetachesAndLeavesNoStagedCopy() async throws {
         try await withTemporaryDirectory { root in
-            let installed = try Self.installedApp(in: root, version: "0.1.0")
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
             let image = try await Self.makeDiskImage(in: root, version: "0.2.0")
             let update = Self.update(version: "0.2.0", image: image,
                 sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
@@ -707,8 +708,104 @@ struct UpdateTests {
         }
     }
 
-    static func installedApp(in folder: URL, version: String) throws -> InstalledApp {
+    @Test func developerIDRequirementValidatesAndParsesCleanly() throws {
+        for teamID in ["TEAM123456", "8X95AZ86XA"] {
+            let requirementString = try #require(
+                UpdateInstaller.developerIDRequirementString(
+                    bundleIdentifier: UpdateFeed.bundleIdentifier, teamIdentifier: teamID))
+            #expect(requirementString.contains("field.1.2.840.113635.100.6.2.6"))
+            #expect(requirementString.contains("field.1.2.840.113635.100.6.1.13"))
+            #expect(requirementString.contains("subject.OU] = \"\(teamID)\""))
+            var parsed: SecRequirement?
+            #expect(SecRequirementCreateWithString(requirementString as CFString, [], &parsed) == errSecSuccess)
+            #expect(parsed != nil)
+        }
+
+        var base: SecRequirement?
+        #expect(
+            SecRequirementCreateWithString(UpdateInstaller.developerIDBaseRequirementString as CFString, [], &base)
+                == errSecSuccess)
+
+        for invalidTeam in ["", "SHORT", "TEAM1234567", "team123456", "TEAM12345\"", "TEAM 12345"] {
+            #expect(
+                UpdateInstaller.developerIDRequirementString(
+                    bundleIdentifier: UpdateFeed.bundleIdentifier, teamIdentifier: invalidTeam) == nil)
+        }
+        for invalidID in ["", "io.github.\"bad\"", "io.github.has space", "io.github.semi;colon"] {
+            #expect(
+                UpdateInstaller.developerIDRequirementString(
+                    bundleIdentifier: invalidID, teamIdentifier: "TEAM123456") == nil)
+            #expect(UpdateInstaller.identifierRequirementString(bundleIdentifier: invalidID) == nil)
+        }
+    }
+
+    @Test func developerIDPolicyRejectsAdHocUpdate() async throws {
+        try await withTemporaryDirectory { root in
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
+            let image = try await Self.makeDiskImage(in: root, version: "0.2.0")
+            let update = Self.update(version: "0.2.0", image: image,
+                sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
+            let installer = UpdateInstaller(
+                downloader: LocalFileDownloader(files: [update.diskImageURL: image]),
+                workRoot: root.appending(path: "work"),
+                signaturePolicy: .developerID(teamIdentifier: "TEAM123456"))
+
+            await #expect(throws: UpdateError.diskImageContents(
+                "its Developer ID signature does not match this copy of OpenToolbox.")) {
+                try await installer.prepare(update, replacing: installed) { _ in }
+            }
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            #expect(!names.contains(where: { UpdateInstaller.isStagedName($0) }))
+
+            let prepared = try await Self.stagedUpdate(for: installed, version: "0.2.0")
+            #expect(throws: UpdateError.installFailed("The prepared update is missing or has changed.")) {
+                try installer.install(prepared)
+            }
+            #expect(UpdateInstaller.bundleInfo(at: installed.url)?.version == AppVersion("0.1.0"))
+        }
+    }
+
+    @Test func prepareRejectsUnsignedInstalledApp() async throws {
+        try await withTemporaryDirectory { root in
+            let app = try Self.makeApp(in: root, version: "0.1.0")
+            let installed = try #require(UpdateInstaller.installedApp(at: app))
+            let image = try await Self.makeDiskImage(in: root, version: "0.2.0")
+            let update = Self.update(version: "0.2.0", image: image,
+                sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
+            let commands = RecordingCommands()
+            let installer = UpdateInstaller(
+                downloader: LocalFileDownloader(files: [update.diskImageURL: image]),
+                commands: commands,
+                workRoot: root.appending(path: "work"))
+
+            await #expect(throws: UpdateError.self) {
+                try await installer.prepare(update, replacing: installed) { _ in }
+            }
+            #expect(commands.calls.isEmpty)
+        }
+    }
+
+    @Test func prepareRejectsMismatchedCodeSigningIdentifier() async throws {
+        try await withTemporaryDirectory { root in
+            let installed = try await Self.installedApp(in: root, version: "0.1.0")
+            let image = try await Self.makeDiskImage(in: root, version: "0.2.0", signingIdentifier: "com.example.wrong")
+            let update = Self.update(version: "0.2.0", image: image,
+                sha256: try HashGenerator.hashFile(at: image, algorithm: .sha256))
+            let installer = UpdateInstaller(
+                downloader: LocalFileDownloader(files: [update.diskImageURL: image]),
+                workRoot: root.appending(path: "work"))
+
+            await #expect(throws: UpdateError.diskImageContents("its code signature is not valid.")) {
+                try await installer.prepare(update, replacing: installed) { _ in }
+            }
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            #expect(!names.contains(where: { UpdateInstaller.isStagedName($0) }))
+        }
+    }
+
+    static func installedApp(in folder: URL, version: String) async throws -> InstalledApp {
         let app = try makeApp(in: folder, version: version)
+        try await sign(app)
         return try #require(UpdateInstaller.installedApp(at: app))
     }
 
@@ -726,9 +823,11 @@ struct UpdateTests {
             contents: try #require(UpdateInstaller.contents(of: staged)))
     }
 
-    static func sign(_ app: URL) async throws {
-        _ = try await SystemUpdateCommandRunner().run(
-            "/usr/bin/codesign", arguments: ["--force", "--deep", "--sign", "-", app.path])
+    static func sign(_ app: URL, identifier: String? = nil) async throws {
+        var arguments = ["--force", "--deep", "--sign", "-"]
+        if let identifier { arguments += ["--identifier", identifier] }
+        arguments.append(app.path)
+        _ = try await SystemUpdateCommandRunner().run("/usr/bin/codesign", arguments: arguments)
     }
 
     static func makeUniversalExecutable(in folder: URL, exitCode: Int = 0) async throws -> URL {
@@ -763,12 +862,12 @@ struct UpdateTests {
         return app
     }
 
-    static func makeDiskImage(in root: URL, version: String) async throws -> URL {
+    static func makeDiskImage(in root: URL, version: String, signingIdentifier: String? = nil) async throws -> URL {
         let source = root.appending(path: "dmg-\(version)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         let app = try makeApp(in: source, version: version)
         let runner = SystemUpdateCommandRunner()
-        try await sign(app)
+        try await sign(app, identifier: signingIdentifier)
         let image = root.appending(path: "OpenToolbox-\(version).dmg")
         _ = try await runner.run("/usr/bin/hdiutil", arguments: [
             "create", "-quiet", "-srcfolder", source.path, "-volname", "OpenToolbox", "-format", "UDZO", image.path,

@@ -42,6 +42,21 @@ struct BundleContents: Equatable, Sendable {
     let infoPlist: String
 }
 
+/// How `UpdateInstaller` verifies the code-signing identity of a downloaded update.
+public enum UpdateSignaturePolicy: Equatable, Sendable {
+    /// Enforce Developer ID Application + Hardened Runtime + matching Team ID whenever the
+    /// installed app is Developer ID-signed; allow ad-hoc-signed updates only when the
+    /// installed app itself is ad-hoc signed.
+    case matchInstalledApp
+    /// Always require a Developer ID Application signature with Hardened Runtime for this Team ID.
+    case developerID(teamIdentifier: String)
+}
+
+enum UpdateSignatureVerification: Equatable, Sendable {
+    case developerID(teamIdentifier: String)
+    case adHocCompatible
+}
+
 /// A verified update copied next to the installed app, waiting to be swapped in.
 public struct PreparedUpdate: Equatable, Sendable {
     public let version: AppVersion
@@ -49,6 +64,23 @@ public struct PreparedUpdate: Equatable, Sendable {
     let installed: InstalledApp
     let codeHash: Data
     let contents: BundleContents
+    let verification: UpdateSignatureVerification
+
+    init(
+        version: AppVersion,
+        stagedApp: URL,
+        installed: InstalledApp,
+        codeHash: Data,
+        contents: BundleContents,
+        verification: UpdateSignatureVerification = .adHocCompatible
+    ) {
+        self.version = version
+        self.stagedApp = stagedApp
+        self.installed = installed
+        self.codeHash = codeHash
+        self.contents = contents
+        self.verification = verification
+    }
 
     public var installedApp: URL { installed.url }
 }
@@ -61,18 +93,21 @@ public struct UpdateInstaller: Sendable {
     private let commands: UpdateCommandRunner
     private let workRoot: URL
     private let bundleIdentifier: String
+    private let signaturePolicy: UpdateSignaturePolicy
     var willSwap: @Sendable () -> Void = {}
 
     public init(
         downloader: EngineDownloader = URLSessionEngineDownloader(),
         commands: UpdateCommandRunner = SystemUpdateCommandRunner(),
         workRoot: URL,
-        bundleIdentifier: String = UpdateFeed.bundleIdentifier
+        bundleIdentifier: String = UpdateFeed.bundleIdentifier,
+        signaturePolicy: UpdateSignaturePolicy = .matchInstalledApp
     ) {
         self.downloader = downloader
         self.commands = commands
         self.workRoot = workRoot
         self.bundleIdentifier = bundleIdentifier
+        self.signaturePolicy = signaturePolicy
     }
 
     public static func defaultWorkRoot() throws -> URL {
@@ -137,6 +172,8 @@ public struct UpdateInstaller: Sendable {
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> PreparedUpdate {
         guard Self.isUnchanged(installed) else { throw Self.replacedError }
+        let verification = try resolveVerification(for: installed)
+        guard Self.isUnchanged(installed) else { throw Self.replacedError }
         let id = UUID().uuidString
         let pending = workRoot.appending(path: ".pending-\(id)", directoryHint: .isDirectory)
         let work = workRoot.appending(path: id, directoryHint: .isDirectory)
@@ -173,7 +210,8 @@ public struct UpdateInstaller: Sendable {
         do {
             let mountPoint = try await attach(image, under: mountRoot)
             try Task.checkCancellation()
-            staged = try await stage(from: mountPoint, version: update.version, next: installed.url)
+            staged = try await stage(
+                from: mountPoint, version: update.version, next: installed.url, verification: verification)
         } catch {
             if !(await detach(image)) { keepWork = true }
             throw error
@@ -187,11 +225,11 @@ public struct UpdateInstaller: Sendable {
 
         let prepared = PreparedUpdate(
             version: update.version, stagedApp: staged.app, installed: installed,
-            codeHash: staged.codeHash, contents: staged.contents)
+            codeHash: staged.codeHash, contents: staged.contents, verification: verification)
         guard !Task.isCancelled, isVerifiedCopy(prepared) else {
             discard(prepared)
             if Task.isCancelled { throw CancellationError() }
-            throw UpdateError.diskImageContents(coreLocalized("its code signature is not valid."))
+            throw UpdateError.diskImageContents(Self.invalidUpdateSignatureDetail(for: verification))
         }
         progress(1)
         return prepared
@@ -204,8 +242,12 @@ public struct UpdateInstaller: Sendable {
     public func install(_ prepared: PreparedUpdate) throws {
         let staged = prepared.stagedApp
         let installed = prepared.installed
+        guard Self.isUnchanged(installed) else { throw Self.replacedError }
+        let expectedVerification = try resolveVerification(for: installed)
+        guard Self.isUnchanged(installed) else { throw Self.replacedError }
         guard staged.deletingLastPathComponent() == installed.url.deletingLastPathComponent(),
             Self.isStagedName(staged.lastPathComponent),
+            prepared.verification == expectedVerification,
             isVerifiedCopy(prepared)
         else { throw UpdateError.installFailed(Self.changedMessage) }
         guard Self.isUnchanged(installed) else { throw Self.replacedError }
@@ -417,18 +459,132 @@ public struct UpdateInstaller: Sendable {
         return descriptor >= 0 ? descriptor : nil
     }
 
-    /// The code directory hash of `app` when its signature is valid for every architecture and nested item.
-    static func codeHash(of app: URL) -> Data? {
+    private static let strictChecks = SecCSFlags(
+        rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate
+    )
+
+    static let developerIDBaseRequirementString =
+        "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */"
+
+    static func isValidTeamIdentifier(_ teamID: String) -> Bool {
+        teamID.utf8.count == 10 && teamID.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0)
+        }
+    }
+
+    static func isValidSigningIdentifier(_ identifier: String) -> Bool {
+        !identifier.isEmpty && identifier.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+                || byte == 45 || byte == 46 || byte == 95
+        }
+    }
+
+    static func identifierRequirementString(bundleIdentifier: String) -> String? {
+        guard isValidSigningIdentifier(bundleIdentifier) else { return nil }
+        return "identifier \"\(bundleIdentifier)\""
+    }
+
+    static func developerIDRequirementString(bundleIdentifier: String, teamIdentifier: String) -> String? {
+        guard isValidSigningIdentifier(bundleIdentifier), isValidTeamIdentifier(teamIdentifier) else { return nil }
+        return "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
+    }
+
+    private static func requirement(from string: String) -> SecRequirement? {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(string as CFString, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    func resolveVerification(for installed: InstalledApp) throws -> UpdateSignatureVerification {
+        switch signaturePolicy {
+        case .developerID(let teamID):
+            guard Self.isValidTeamIdentifier(teamID), Self.isValidSigningIdentifier(bundleIdentifier) else {
+                throw UpdateError.installFailed(Self.invalidInstalledSignatureMessage)
+            }
+            return .developerID(teamIdentifier: teamID)
+        case .matchInstalledApp:
+            guard let resolved = Self.installedVerification(at: installed.url, bundleIdentifier: bundleIdentifier) else {
+                throw UpdateError.installFailed(Self.invalidInstalledSignatureMessage)
+            }
+            return resolved
+        }
+    }
+
+    static func installedVerification(at app: URL, bundleIdentifier: String) -> UpdateSignatureVerification? {
+        guard let idReqString = identifierRequirementString(bundleIdentifier: bundleIdentifier),
+            let idRequirement = requirement(from: idReqString)
+        else { return nil }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
-        let checks = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
-        guard SecStaticCodeCheckValidity(code, checks, nil) == errSecSuccess else { return nil }
+        guard SecStaticCodeCheckValidity(code, strictChecks, idRequirement) == errSecSuccess else { return nil }
         var information: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
             == errSecSuccess,
-            let dictionary = information as NSDictionary?
+            let dictionary = information as NSDictionary?,
+            dictionary[kSecCodeInfoIdentifier as String] as? String == bundleIdentifier
         else { return nil }
+
+        if let baseRequirement = requirement(from: developerIDBaseRequirementString),
+            SecStaticCodeCheckValidity(code, strictChecks, baseRequirement) == errSecSuccess
+        {
+            guard let teamID = dictionary[kSecCodeInfoTeamIdentifier as String] as? String,
+                isValidTeamIdentifier(teamID)
+            else { return nil }
+            return .developerID(teamIdentifier: teamID)
+        }
+
+        let flags = (dictionary[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        let isAdHoc = (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
+        let teamID = dictionary[kSecCodeInfoTeamIdentifier as String] as? String
+        guard isAdHoc, teamID == nil || teamID?.isEmpty == true else { return nil }
+        return .adHocCompatible
+    }
+
+    /// The code directory hash of `app` when its signature is valid for every architecture and nested item
+    /// and satisfies `verification`.
+    static func codeHash(
+        of app: URL,
+        bundleIdentifier: String = UpdateFeed.bundleIdentifier,
+        verification: UpdateSignatureVerification = .adHocCompatible
+    ) -> Data? {
+        let reqString: String?
+        switch verification {
+        case .developerID(let teamID):
+            reqString = developerIDRequirementString(bundleIdentifier: bundleIdentifier, teamIdentifier: teamID)
+        case .adHocCompatible:
+            reqString = identifierRequirementString(bundleIdentifier: bundleIdentifier)
+        }
+        guard let reqString, let secRequirement = requirement(from: reqString) else { return nil }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        guard SecStaticCodeCheckValidity(code, strictChecks, secRequirement) == errSecSuccess else { return nil }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
+            == errSecSuccess,
+            let dictionary = information as NSDictionary?,
+            dictionary[kSecCodeInfoIdentifier as String] as? String == bundleIdentifier
+        else { return nil }
+
+        if case .developerID(let expectedTeamID) = verification {
+            let flags = (dictionary[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+            guard (flags & SecCodeSignatureFlags.runtime.rawValue) != 0,
+                dictionary[kSecCodeInfoTeamIdentifier as String] as? String == expectedTeamID
+            else { return nil }
+        }
         return dictionary[kSecCodeInfoUnique as String] as? Data
+    }
+
+    private static var invalidInstalledSignatureMessage: String {
+        coreLocalized("OpenToolbox's code signature could not be verified. Download the update from GitHub and install it yourself.")
+    }
+
+    private static func invalidUpdateSignatureDetail(for verification: UpdateSignatureVerification) -> String {
+        switch verification {
+        case .developerID:
+            coreLocalized("its Developer ID signature does not match this copy of OpenToolbox.")
+        case .adHocCompatible:
+            coreLocalized("its code signature is not valid.")
+        }
     }
 
     private static var replacedMessage: String {
@@ -477,7 +633,7 @@ public struct UpdateInstaller: Sendable {
             info.versionString == prepared.version.description,
             Self.contents(of: app) == prepared.contents
         else { return false }
-        return Self.codeHash(of: app) == prepared.codeHash
+        return Self.codeHash(of: app, bundleIdentifier: bundleIdentifier, verification: prepared.verification) == prepared.codeHash
     }
 
     static var usesDiskutilImage: Bool {
@@ -589,7 +745,12 @@ public struct UpdateInstaller: Sendable {
         }
     }
 
-    private func stage(from mountPoint: URL, version: AppVersion, next installedApp: URL) async throws
+    private func stage(
+        from mountPoint: URL,
+        version: AppVersion,
+        next installedApp: URL,
+        verification: UpdateSignatureVerification
+    ) async throws
         -> (app: URL, codeHash: Data, contents: BundleContents)
     {
         let source = mountPoint.appending(path: "OpenToolbox.app", directoryHint: .isDirectory)
@@ -603,8 +764,10 @@ public struct UpdateInstaller: Sendable {
         guard info.versionString == version.description else {
             throw UpdateError.diskImageContents(coreLocalized("the app's version does not match the release."))
         }
-        guard let codeHash = Self.codeHash(of: source), let contents = Self.contents(of: source) else {
-            throw UpdateError.diskImageContents(coreLocalized("its code signature is not valid."))
+        guard let codeHash = Self.codeHash(of: source, bundleIdentifier: bundleIdentifier, verification: verification),
+            let contents = Self.contents(of: source)
+        else {
+            throw UpdateError.diskImageContents(Self.invalidUpdateSignatureDetail(for: verification))
         }
 
         let staged = installedApp.deletingLastPathComponent()

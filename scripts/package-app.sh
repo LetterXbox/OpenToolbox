@@ -1,21 +1,93 @@
 #!/usr/bin/env bash
-# Builds an unsigned (ad-hoc signed) universal OpenToolbox.app and its release disk image.
+# Builds a universal OpenToolbox.app and its release disk image.
 #
-# Usage: scripts/package-app.sh <version> [build-number]
+# Usage: scripts/package-app.sh [--release | --skip-notarize] <version> [build-number]
+# Environment (optional for local ad-hoc builds; required for --release):
+#   OPENTOOLBOX_SIGN_IDENTITY   Developer ID Application identity name or SHA-1 hash
+#   OPENTOOLBOX_NOTARY_PROFILE  xcrun notarytool Keychain profile name
 # Output: .build/release-app/dist/OpenToolbox.app and OpenToolbox-<version>-macOS-universal.dmg (+ .sha256)
 set -euo pipefail
 
-VERSION="${1:?usage: scripts/package-app.sh <version> [build-number]}"
+usage() {
+    echo "usage: scripts/package-app.sh [--release | --skip-notarize] <version> [build-number]" >&2
+    exit 1
+}
+
+RELEASE_MODE=0
+SKIP_NOTARIZE=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --release)
+            RELEASE_MODE=1
+            shift
+            ;;
+        --skip-notarize)
+            SKIP_NOTARIZE=1
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "error: unknown option $1" >&2
+            usage
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+VERSION="$1"
 BUILD_NUMBER="${2:-1}"
+
+if [ "$RELEASE_MODE" -eq 1 ] && [ "$SKIP_NOTARIZE" -eq 1 ]; then
+    echo "error: --release and --skip-notarize cannot be combined" >&2
+    exit 1
+fi
 if ! [[ "$VERSION" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-(alpha|beta|rc)\.[1-9][0-9]{0,3})?$ ]]; then
     echo "error: version must look like 0.4.0, or 0.4.0-beta.1 for a test build (alpha, beta or rc)" >&2
     exit 1
 fi
+
+SIGN_IDENTITY="${OPENTOOLBOX_SIGN_IDENTITY:-}"
+NOTARY_PROFILE="${OPENTOOLBOX_NOTARY_PROFILE:-}"
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "error: leave OPENTOOLBOX_SIGN_IDENTITY unset for an ad-hoc build instead of setting '-'" >&2
+    exit 1
+fi
+if [ "$RELEASE_MODE" -eq 1 ]; then
+    if [ -z "$SIGN_IDENTITY" ] || [ -z "$NOTARY_PROFILE" ]; then
+        echo "error: --release requires both OPENTOOLBOX_SIGN_IDENTITY and OPENTOOLBOX_NOTARY_PROFILE" >&2
+        exit 1
+    fi
+fi
+if [ -n "$NOTARY_PROFILE" ] && [ -z "$SIGN_IDENTITY" ]; then
+    echo "error: OPENTOOLBOX_NOTARY_PROFILE requires OPENTOOLBOX_SIGN_IDENTITY" >&2
+    exit 1
+fi
+if [ "$SKIP_NOTARIZE" -eq 1 ] && [ -z "$SIGN_IDENTITY" ]; then
+    echo "error: --skip-notarize requires OPENTOOLBOX_SIGN_IDENTITY" >&2
+    exit 1
+fi
+if [ -n "$SIGN_IDENTITY" ] && [ -z "$NOTARY_PROFILE" ] && [ "$SKIP_NOTARIZE" -eq 0 ]; then
+    echo "error: OPENTOOLBOX_SIGN_IDENTITY is set without OPENTOOLBOX_NOTARY_PROFILE; set OPENTOOLBOX_NOTARY_PROFILE or pass --skip-notarize" >&2
+    exit 1
+fi
+
+SHOULD_NOTARIZE=0
+if [ -n "$NOTARY_PROFILE" ] && [ "$SKIP_NOTARIZE" -eq 0 ]; then
+    SHOULD_NOTARIZE=1
+fi
+
 BUNDLE_ID="io.github.letterxbox.OpenToolbox"
 MIN_MACOS="15.0"
 MIN_MACOS_PATTERN="${MIN_MACOS//./\\.}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ENTITLEMENTS="$ROOT/scripts/OpenToolbox.entitlements"
 WORK="$ROOT/.build/release-app"
 DERIVED="$WORK/DerivedData"
 DIST="$WORK/dist"
@@ -23,6 +95,66 @@ PRODUCTS="$DERIVED/Build/Products/Release"
 APP="$DIST/OpenToolbox.app"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 SDK_PATTERN="${SDK_VERSION//./\\.}"
+
+if [ ! -f "$ENTITLEMENTS" ]; then
+    echo "error: missing entitlements file at $ENTITLEMENTS" >&2
+    exit 1
+fi
+plutil -lint "$ENTITLEMENTS" >/dev/null
+
+if [ -n "$SIGN_IDENTITY" ]; then
+    identities="$(security find-identity -v -p codesigning)"
+    matched_identities="$(printf '%s\n' "$identities" | awk -v id="$SIGN_IDENTITY" '
+        match($0, /"[^"]+"/) {
+            name = substr($0, RSTART + 1, RLENGTH - 2)
+            hash = $2
+            if (name == id || toupper(hash) == toupper(id)) {
+                print $0
+            }
+        }
+    ')"
+    if [ -z "$matched_identities" ]; then
+        echo "error: signing identity not found among valid codesigning certificates" >&2
+        exit 1
+    fi
+    match_count="$(printf '%s\n' "$matched_identities" | wc -l | tr -d ' ')"
+    if [ "$match_count" -gt 1 ]; then
+        echo "error: signing identity matches multiple certificates; pass the certificate SHA-1 hash in OPENTOOLBOX_SIGN_IDENTITY" >&2
+        exit 1
+    fi
+    if { [ "$RELEASE_MODE" -eq 1 ] || [ "$SHOULD_NOTARIZE" -eq 1 ]; } && ! grep -q '"Developer ID Application:' <<<"$matched_identities"; then
+        echo "error: notarized and --release builds require a Developer ID Application certificate" >&2
+        exit 1
+    fi
+fi
+
+submit_notarization() {
+    local artifact="$1"
+    local result_json="$WORK/notary-result.json"
+    local submit_ok=1
+    rm -f "$result_json"
+    if ! xcrun notarytool submit "$artifact" \
+        --keychain-profile "$NOTARY_PROFILE" \
+        --wait \
+        --output-format json > "$result_json"; then
+        submit_ok=0
+    fi
+    local status
+    status="$(plutil -extract status raw "$result_json" 2>/dev/null || true)"
+    if [ "$submit_ok" -ne 1 ] || [ "$status" != "Accepted" ]; then
+        echo "error: notarization failed for $artifact (status: ${status:-unknown})" >&2
+        [ -s "$result_json" ] && cat "$result_json" >&2
+        local submission_id
+        submission_id="$(plutil -extract id raw "$result_json" 2>/dev/null || true)"
+        if [ -n "$submission_id" ]; then
+            echo "==> Notarization log ($submission_id)" >&2
+            xcrun notarytool log "$submission_id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+        fi
+        rm -f "$result_json"
+        exit 1
+    fi
+    rm -f "$result_json"
+}
 
 rm -rf "$WORK"
 mkdir -p "$DIST"
@@ -139,9 +271,74 @@ PLIST
 plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "==> Ad-hoc signing"
-codesign --force --deep --sign - --timestamp=none "$APP"
-codesign --verify --deep --strict --verbose=2 "$APP"
+unexpected_macho=()
+while IFS= read -r -d '' candidate; do
+    if [ "$candidate" = "$APP/Contents/MacOS/OpenToolbox" ]; then
+        continue
+    fi
+    if file -b "$candidate" | grep -q 'Mach-O'; then
+        unexpected_macho+=("$candidate")
+    fi
+done < <(find "$APP/Contents" -type f -print0)
+if [ "${#unexpected_macho[@]}" -gt 0 ]; then
+    echo "error: unexpected nested Mach-O binaries found inside $APP; sign them explicitly before signing the app bundle:" >&2
+    printf '  %s\n' "${unexpected_macho[@]}" >&2
+    exit 1
+fi
+
+if [ -n "$SIGN_IDENTITY" ]; then
+    echo "==> Signing $APP (Hardened Runtime)"
+    codesign --force --options runtime --timestamp \
+        --entitlements "$ENTITLEMENTS" \
+        --sign "$SIGN_IDENTITY" \
+        "$APP"
+    codesign --verify --deep --strict --verbose=2 "$APP"
+
+    sign_info="$(codesign -dvv "$APP" 2>&1)"
+    if ! grep -Eq '^CodeDirectory .*flags=.*\bruntime\b' <<<"$sign_info"; then
+        echo "error: Hardened Runtime flag missing from signed app" >&2
+        exit 1
+    fi
+    if ! grep -q '^Timestamp=' <<<"$sign_info"; then
+        echo "error: secure timestamp missing from signed app" >&2
+        exit 1
+    fi
+    if ! grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' <<<"$sign_info"; then
+        echo "error: valid TeamIdentifier missing from signed app" >&2
+        exit 1
+    fi
+    if { [ "$RELEASE_MODE" -eq 1 ] || [ "$SHOULD_NOTARIZE" -eq 1 ]; } && ! grep -q '^Authority=Developer ID Application:' <<<"$sign_info"; then
+        echo "error: notarized and --release builds require a Developer ID Application signing certificate" >&2
+        exit 1
+    fi
+
+    entitlements_out="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
+    for key in com.apple.security.device.audio-input com.apple.security.personal-information.location; do
+        if ! grep -q "<key>$key</key>" <<<"$entitlements_out"; then
+            echo "error: signed app is missing required entitlement $key" >&2
+            exit 1
+        fi
+    done
+
+    if [ "$SHOULD_NOTARIZE" -eq 1 ]; then
+        echo "==> Notarizing $APP"
+        APP_ZIP="$WORK/OpenToolbox.zip"
+        rm -f "$APP_ZIP"
+        ditto -c -k --keepParent "$APP" "$APP_ZIP"
+        submit_notarization "$APP_ZIP"
+        rm -f "$APP_ZIP"
+
+        echo "==> Stapling $APP"
+        xcrun stapler staple "$APP"
+        xcrun stapler validate "$APP"
+        codesign --verify --deep --strict --verbose=2 "$APP"
+        spctl -a -t exec -vv "$APP"
+    fi
+else
+    echo "==> Ad-hoc signing (set OPENTOOLBOX_SIGN_IDENTITY and OPENTOOLBOX_NOTARY_PROFILE for a release build)"
+    codesign --force --sign - --timestamp=none "$APP"
+    codesign --verify --deep --strict --verbose=2 "$APP"
+fi
 
 echo "==> Architectures, deployment target and SDK"
 lipo -archs "$APP/Contents/MacOS/OpenToolbox"
@@ -155,4 +352,10 @@ for arch in arm64 x86_64; do
     fi
 done
 
-"$ROOT/scripts/make-dmg.sh" "$VERSION"
+if [ "$RELEASE_MODE" -eq 1 ]; then
+    "$ROOT/scripts/make-dmg.sh" --release "$VERSION"
+elif [ "$SKIP_NOTARIZE" -eq 1 ]; then
+    "$ROOT/scripts/make-dmg.sh" --skip-notarize "$VERSION"
+else
+    "$ROOT/scripts/make-dmg.sh" "$VERSION"
+fi

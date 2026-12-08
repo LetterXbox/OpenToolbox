@@ -850,7 +850,7 @@ struct UpdateTests {
 
             let mixedSlices = try #require(UpdateInstaller.sliceSigningInfos(of: mixedApp))
             #expect(mixedSlices.count == 2)
-            #expect(mixedSlices.filter(\.hasHardenedRuntime).count == 1)
+            #expect(mixedSlices.filter { $0.hasHardenedRuntime }.count == 1)
             #expect(mixedSlices.filter { !$0.hasHardenedRuntime }.count == 1)
 
             _ = try await runner.run("/usr/bin/codesign", arguments: [
@@ -858,7 +858,7 @@ struct UpdateTests {
             ])
             let uniformSlices = try #require(UpdateInstaller.sliceSigningInfos(of: mixedApp))
             #expect(uniformSlices.count == 2)
-            #expect(uniformSlices.allSatisfy(\.hasHardenedRuntime))
+            #expect(uniformSlices.allSatisfy { $0.hasHardenedRuntime })
         }
     }
 

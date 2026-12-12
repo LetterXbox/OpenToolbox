@@ -121,9 +121,9 @@ public enum EngineCatalog {
     public static let ghostscriptID: EngineID = "ghostscript"
 
     private static let ytDlpURL = URL(
-        string: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos")!
-    private static let ytDlpSHA256 = "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb"
-    private static let ytDlpSize: Int64 = 37_478_576
+        string: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_macos")!
+    private static let ytDlpSHA256 = "4cc85940e10e5d7f8705d1461dba87fda6d9f703fc3ea3de978349c4492c1417"
+    private static let ytDlpSize: Int64 = 37_491_008
 
     /// Engines without a pinned build are listed but not installable.
     /// Each pinned build must come with a verified SHA-256 before it is added here.
@@ -182,7 +182,7 @@ public enum EngineCatalog {
             summary: "Downloads video and audio from supported websites.",
             license: "GPL-3.0-or-later",
             homepage: URL(string: "https://github.com/yt-dlp/yt-dlp")!,
-            version: "2026.11.23",
+            version: "2026.12.06",
             artifacts: [
                 EngineArtifact(
                     architecture: .arm64,

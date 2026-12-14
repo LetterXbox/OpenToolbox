@@ -35,10 +35,11 @@ enum FinderAction: String, CaseIterable, Identifiable {
         ]
     }
 
-    var workflow: [String: Any] {
+    func workflow(application: URL = Bundle.main.bundleURL) -> [String: Any] {
+        let path = application.path.replacingOccurrences(of: "'", with: "'\\''")
         let parameters: [String: Any] = [
             "CheckedForUserDefaultShell": true, "shell": "/bin/sh", "inputMethod": 1,
-            "COMMAND_STRING": "exec /usr/bin/open -n -b io.github.letterxbox.OpenToolbox --args --finder-action \(rawValue) \"$@\"",
+            "COMMAND_STRING": "exec /usr/bin/open -n -a '\(path)' --args --finder-action \(rawValue) \"$@\"",
         ]
         let strings: [String: Any] = ["Container": "List", "Types": ["com.apple.cocoa.string"]]
         let action: [String: Any] = [
@@ -132,7 +133,7 @@ final class FinderActions {
                 let contents = staging.appending(path: "Contents")
                 try manager.createDirectory(at: contents, withIntermediateDirectories: false)
                 let info: [String: Any] = ["OpenToolboxAction": action.rawValue, "NSServices": [action.service]]
-                for (name, plist) in [("Info.plist", info), ("document.wflow", action.workflow)] {
+                for (name, plist) in [("Info.plist", info), ("document.wflow", action.workflow())] {
                     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
                         .write(to: contents.appending(path: name), options: .withoutOverwriting)
                 }

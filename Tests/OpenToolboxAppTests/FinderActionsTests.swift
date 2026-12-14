@@ -46,11 +46,13 @@ struct FinderActionsTests {
 
     @Test func selectionsAreArgumentsAndNeverBecomeShellCode() throws {
         for action in FinderAction.allCases {
-            let entries = try #require(action.workflow["actions"] as? [[String: Any]])
+            let app = URL(fileURLWithPath: "/Test's Folder/$(name).app")
+            let entries = try #require(action.workflow(application: app)["actions"] as? [[String: Any]])
             let command = try #require(entries.first?["action"] as? [String: Any])
             let parameters = try #require(command["ActionParameters"] as? [String: Any])
             #expect(parameters["inputMethod"] as? Int == 1)
             let script = try #require(parameters["COMMAND_STRING"] as? String)
+            #expect(script.hasPrefix("exec /usr/bin/open -n -a '/Test'\\''s Folder/$(name).app' --args "))
             #expect(script.hasSuffix("--finder-action \(action.rawValue) \"$@\""))
             let context = try #require(action.service["NSRequiredContext"] as? [String: String])
             #expect(context["NSApplicationIdentifier"] == "com.apple.finder")

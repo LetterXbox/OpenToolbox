@@ -204,7 +204,7 @@ struct V04ToolTests {
                 archive, password: "pw", executable: URL(fileURLWithPath: "/usr/bin/true"), output: output, tool: "files.archive"
             ) { _, args, stdinData in
                 #expect(args.contains("-spd"))
-                #expect(args.contains("-xrw!._*"))
+                #expect(!args.contains { $0.hasPrefix("-x") })
                 #expect(!args.contains { $0.contains("pw") })
                 #expect(stdinData == Data("pw\n".utf8))
                 let destFlag = try #require(args.first { $0.hasPrefix("-o") })

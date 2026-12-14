@@ -6,6 +6,7 @@ import SwiftUI
 enum ApplicationEntry {
     @MainActor static func main() {
         if FinderRequest(arguments: CommandLine.arguments) != nil {
+            UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
             FinderJobApp.main()
         } else {
             OpenToolboxApp.main()

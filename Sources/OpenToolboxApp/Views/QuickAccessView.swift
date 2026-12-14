@@ -89,7 +89,7 @@ struct QuickAccessSection: View {
             if actions.installed.isEmpty {
                 Text(L("Add only the actions you want. Turning one off moves its workflow to the Trash."))
             } else {
-                Text(L("Right-click a file in Finder and choose Quick Actions → Customize… if an action is hidden. You can also use Finder → Services."))
+                Text(L("Right-click a file in Finder. If an action isn’t listed directly, look under Services."))
             }
         }
         .onAppear { actions.refresh() }

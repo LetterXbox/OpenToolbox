@@ -31,8 +31,6 @@ enum FinderAction: String, CaseIterable, Identifiable {
             "NSMessage": "runWorkflowAsService",
             "NSRequiredContext": ["NSApplicationIdentifier": "com.apple.finder"],
             "NSSendFileTypes": inputTypes,
-            "NSIconName": "NSActionTemplate",
-            "NSBackgroundColorName": "background",
         ]
     }
 

@@ -33,7 +33,8 @@ struct FinderActionsTests {
             return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         }
         let services = try #require(try plist("Info.plist")["NSServices"] as? [[String: Any]])
-        #expect(services.first?["NSBackgroundColorName"] as? String == "background")
+        #expect(services.count == 1)
+        #expect(services.first?["NSIconName"] == nil)
         #expect(services.first?["NSSendFileTypes"] as? [String] == ["public.item"])
         let metadata = try #require(try plist("document.wflow")["workflowMetaData"] as? [String: Any])
         #expect(metadata["presentationMode"] as? Int == 15)
@@ -66,6 +67,7 @@ struct FinderActionsTests {
             let script = try #require(parameters["COMMAND_STRING"] as? String)
             #expect(script.hasPrefix("exec /usr/bin/open -n -a '/Test'\\''s Folder/$(name).app' --args "))
             #expect(script.hasSuffix("--finder-action \(action.rawValue) \"$@\""))
+            #expect(action.service["NSIconName"] == nil)
             let context = try #require(action.service["NSRequiredContext"] as? [String: String])
             #expect(context["NSApplicationIdentifier"] == "com.apple.finder")
         }

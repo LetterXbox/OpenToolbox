@@ -40,6 +40,7 @@ public enum ArchiveCompressionLevel: Int, CaseIterable, Sendable, Identifiable {
 
 public enum ArchiveToolError: Error, Equatable, LocalizedError {
     case noInputs
+    case allInputsExcluded
     case emptyArchive
     case unsafeArchiveEntry(String)
     case wrongPassword
@@ -50,6 +51,8 @@ public enum ArchiveToolError: Error, Equatable, LocalizedError {
         switch self {
         case .noInputs:
             coreLocalized("Choose at least one file or folder.")
+        case .allInputsExcluded:
+            coreLocalized("All selected items are excluded. Choose other items or turn off Exclude Mac metadata.")
         case .emptyArchive:
             coreLocalized("The archive did not contain any files.")
         case .unsafeArchiveEntry(let path):
@@ -87,7 +90,8 @@ public enum ArchiveTool {
         destination: URL,
         format: ArchiveFormat,
         level: ArchiveCompressionLevel,
-        hasPassword: Bool
+        hasPassword: Bool,
+        excludeMacMetadata: Bool = false
     ) throws -> [String] {
         guard !inputs.isEmpty else { throw ArchiveToolError.noInputs }
         if hasPassword, !format.supportsPassword {
@@ -101,6 +105,14 @@ public enum ArchiveTool {
             "-bd",
             "-spd",
         ]
+        if excludeMacMetadata {
+            guard inputs.contains(where: { input in
+                let name = input.lastPathComponent
+                return name != ".DS_Store" && name != "__MACOSX" && !name.hasPrefix("._")
+            }) else { throw ArchiveToolError.allInputsExcluded }
+            // 7-Zip needs the local w override for this pattern while -spd keeps input paths literal.
+            args += ["-ssc", "-xr!.DS_Store", "-xr!__MACOSX", "-xrw!._*"]
+        }
         if hasPassword {
             if format == .zip {
                 args.append("-mem=AES256")
@@ -135,6 +147,7 @@ public enum ArchiveTool {
         archiveName: String,
         format: ArchiveFormat,
         level: ArchiveCompressionLevel = .balanced,
+        excludeMacMetadata: Bool = false,
         password: String? = nil,
         executable: URL,
         output: OutputDirectory,
@@ -166,7 +179,8 @@ public enum ArchiveTool {
             destination: tempArchive,
             format: format,
             level: level,
-            hasPassword: !secret.isEmpty
+            hasPassword: !secret.isEmpty,
+            excludeMacMetadata: excludeMacMetadata
         )
         let stdinData = secret.isEmpty ? nil : Data("\(secret)\n\(secret)\n".utf8)
         let result = try await runner(executable, args, stdinData)

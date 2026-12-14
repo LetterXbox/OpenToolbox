@@ -42,6 +42,7 @@ struct QuickAccessSection: View {
     @Environment(AppModel.self) private var model
     @State private var showingWelcome = false
     @State private var pending: FinderAction?
+    @AppStorage(ArchiveMetadataToggle.key) private var excludeMacMetadata = false
 
     var body: some View {
         let actions = model.finderActions
@@ -71,6 +72,9 @@ struct QuickAccessSection: View {
                 } message: { _ in
                     Text(L("This action uses Zip & Unzip. If 7-Zip is missing, you’ll be asked to download it when you use the action."))
                 }
+            }
+            if actions.installed.contains(where: { $0 != .extract }) {
+                ArchiveMetadataToggle(isOn: $excludeMacMetadata)
             }
             if let error = actions.error { ErrorMessage(text: error) }
             if !isRunningFromAppBundle {

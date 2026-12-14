@@ -102,6 +102,35 @@ struct V04ToolTests {
         }
     }
 
+    @Test(arguments: ArchiveFormat.allCases)
+    func macMetadataExclusionsAreOptInAndKeepInputPathsLiteral(_ format: ArchiveFormat) throws {
+        let root = URL(fileURLWithPath: "/fixtures", isDirectory: true)
+        let metadata = [".DS_Store", "__MACOSX", "._photo.jpg"].map { root.appending(path: $0) }
+        let inputs = metadata + [".env", ".gitignore", ".DS_Store.bak", "file*?.txt"].map { root.appending(path: $0) }
+        let destination = root.appending(path: "out.\(format.fileExtension)")
+        let original = try ArchiveTool.compressArguments(
+            inputs: metadata, destination: destination, format: format, level: .balanced, hasPassword: false
+        )
+        #expect(!original.contains { $0.hasPrefix("-x") })
+        #expect(Array(original.suffix(metadata.count)) == metadata.map(\.path))
+        #expect(throws: ArchiveToolError.allInputsExcluded) {
+            try ArchiveTool.compressArguments(
+                inputs: metadata, destination: destination, format: format, level: .balanced,
+                hasPassword: false, excludeMacMetadata: true
+            )
+        }
+        let args = try ArchiveTool.compressArguments(
+            inputs: inputs, destination: destination, format: format, level: .balanced,
+            hasPassword: format.supportsPassword, excludeMacMetadata: true
+        )
+        let separator = try #require(args.firstIndex(of: "--"))
+        let switches = args[..<separator]
+        #expect(switches.contains("-spd"))
+        #expect(switches.contains("-ssc"))
+        #expect(switches.filter { $0.hasPrefix("-x") } == ["-xr!.DS_Store", "-xr!__MACOSX", "-xrw!._*"])
+        #expect(Array(args.dropFirst(separator + 1)) == [destination.path] + inputs.map(\.path))
+    }
+
     @Test func archiveToolArgumentsAndSafetyAudit() async throws {
         try await withTemporaryDirectory { directory in
             let fileA = directory.appending(path: "a.txt")
@@ -142,10 +171,11 @@ struct V04ToolTests {
             }
 
             let compressed = try await ArchiveTool.compress(
-                [fileA], archiveName: "secret", format: .zip, password: "pw",
+                [fileA], archiveName: "secret", format: .zip, excludeMacMetadata: true, password: "pw",
                 executable: URL(fileURLWithPath: "/usr/bin/true"), output: output, tool: "files.archive"
             ) { _, args, stdinData in
                 #expect(args.contains("-spd"))
+                #expect(args.contains("-xrw!._*"))
                 #expect(!args.contains { $0.contains("pw") })
                 #expect(stdinData == Data("pw\npw\n".utf8))
                 let sep = try #require(args.firstIndex(of: "--"))
@@ -174,6 +204,7 @@ struct V04ToolTests {
                 archive, password: "pw", executable: URL(fileURLWithPath: "/usr/bin/true"), output: output, tool: "files.archive"
             ) { _, args, stdinData in
                 #expect(args.contains("-spd"))
+                #expect(!args.contains { $0.hasPrefix("-x") })
                 #expect(!args.contains { $0.contains("pw") })
                 #expect(stdinData == Data("pw\n".utf8))
                 let destFlag = try #require(args.first { $0.hasPrefix("-o") })

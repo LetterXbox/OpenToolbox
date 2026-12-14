@@ -72,6 +72,8 @@ Enabled actions install standard Finder service workflows in `~/Library/Services
 
 **Open archives on double-click** in the same section lets you separately choose the default app for `.zip`, `.7z`, `.rar`, and `.tar` files. OpenToolbox leaves your existing double-click associations unchanged unless you change them there.
 
+**Exclude Mac metadata** in **Zip & Unzip → Compress** is off by default and shares its setting with Finder compression actions. Once you enable a Finder compression action, the same checkbox also appears in **Settings → Quick Access in Finder**. With this option on, creating a ZIP, 7z, or TAR archive recursively omits any file or folder named `.DS_Store` or `__MACOSX`, or starting with `._`. The filter matches by name only and leaves other hidden files, file contents, original files, and extraction unchanged.
+
 ### On-demand engines
 
 Engines are shared across tools, verified by SHA-256, stored under `~/Library/Application Support/OpenToolbox/engines/`, and removable in one click from **Engine Manager**:

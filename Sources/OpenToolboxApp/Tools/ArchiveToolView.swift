@@ -3,6 +3,16 @@ import OpenToolboxCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ArchiveMetadataToggle: View {
+    static let key = "ArchiveExcludesMacMetadata"
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(L("Exclude Mac metadata"), isOn: $isOn)
+            .help(L("Skip .DS_Store, __MACOSX, and any file or folder starting with ._ when compressing here or in Finder."))
+    }
+}
+
 struct ArchiveToolView: View {
     enum Mode: Hashable { case extract, compress }
 
@@ -13,6 +23,7 @@ struct ArchiveToolView: View {
     @State private var files: [URL] = []
     @State private var format: ArchiveFormat = .zip
     @State private var level: ArchiveCompressionLevel = .balanced
+    @AppStorage(ArchiveMetadataToggle.key) private var excludeMacMetadata = false
     @State private var archiveName = ""
     @State private var password = ""
     @State private var isWorking = false
@@ -92,6 +103,7 @@ struct ArchiveToolView: View {
                     if format.supportsPassword {
                         SecureField(L("Password (optional)"), text: $password)
                     }
+                    ArchiveMetadataToggle(isOn: $excludeMacMetadata)
                 }
             }
 
@@ -133,6 +145,7 @@ struct ArchiveToolView: View {
     private func run() {
         guard let sevenZip = model.engines.executableURL(for: EngineCatalog.sevenZipID) else { return }
         let mode = self.mode, files = self.files, format = self.format, level = self.level
+        let excludeMacMetadata = self.excludeMacMetadata
         let archiveName = self.archiveName, password = self.password
         let output = (saveBesideOriginal ? FinderRequest.commonFolder(for: files) : nil)
             .map { OutputDirectory(existingFolder: $0) } ?? model.outputDirectory
@@ -173,6 +186,7 @@ struct ArchiveToolView: View {
                         archiveName: archiveName,
                         format: format,
                         level: level,
+                        excludeMacMetadata: excludeMacMetadata,
                         password: format.supportsPassword && !password.isEmpty ? password : nil,
                         executable: sevenZip,
                         output: output,

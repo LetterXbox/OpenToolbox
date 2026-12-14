@@ -3,6 +3,16 @@ import OpenToolboxCore
 import SwiftUI
 
 @main
+enum ApplicationEntry {
+    @MainActor static func main() {
+        if FinderRequest(arguments: CommandLine.arguments) != nil {
+            FinderJobApp.main()
+        } else {
+            OpenToolboxApp.main()
+        }
+    }
+}
+
 struct OpenToolboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -87,6 +97,11 @@ struct ToolsCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     let updates = UpdateCenter()
+    private let archives = ArchiveWindows()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        archives.open(urls, model: model)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare SwiftPM executable (`swift run`) so the

@@ -188,6 +188,7 @@ public enum ArchiveTool {
         executable: URL,
         output: OutputDirectory,
         tool: ToolID,
+        encloseSingleFile: Bool = false,
         runner: Runner = defaultRunner
     ) async throws -> ArchiveExtractResult {
         let secret = password ?? ""
@@ -224,7 +225,7 @@ public enum ArchiveTool {
         let topEntries = try FileManager.default.contentsOfDirectory(atPath: extractRoot.path)
         guard !topEntries.isEmpty else { throw ArchiveToolError.emptyArchive }
 
-        if topEntries.count == 1 {
+        if !encloseSingleFile && topEntries.count == 1 {
             let only = extractRoot.appending(path: topEntries[0])
             var info = stat()
             guard lstat(only.path, &info) == 0 else { throw POSIXError(.EIO) }

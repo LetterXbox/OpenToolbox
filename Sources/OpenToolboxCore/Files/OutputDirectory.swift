@@ -14,8 +14,8 @@ public enum OutputDirectoryError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Where file tools write results. Originals are never overwritten: every run
-/// writes into `<base>/<yyyy-MM-dd>/<tool>/` and publishes under a free file name.
+/// Where file tools write results. Originals are never overwritten: normal runs
+/// write into `<base>/<yyyy-MM-dd>/<tool>/` and publishes under a free file name.
 ///
 /// Below the chosen base folder, the dated and tool folders are created and opened
 /// without following symlinks, and files are published relative to that open folder,
@@ -23,8 +23,17 @@ public enum OutputDirectoryError: Error, Equatable, LocalizedError {
 public struct OutputDirectory: Sendable {
     public let baseDirectory: URL
 
+    private let direct: Bool
+
     public init(baseDirectory: URL) {
+        direct = false
         self.baseDirectory = baseDirectory
+    }
+
+    /// Publish into an existing Finder selection's parent, without creating or following a link at the destination.
+    public init(existingFolder: URL) {
+        baseDirectory = existingFolder
+        direct = true
     }
 
     /// `~/Downloads/OpenToolbox`
@@ -47,7 +56,8 @@ public struct OutputDirectory: Sendable {
 
     /// The run location without creating it, for file tools that preview the output first.
     func directoryURL(for tool: ToolID, date: Date, calendar: Calendar) -> URL {
-        baseDirectory
+        if direct { return baseDirectory }
+        return baseDirectory
             .appending(path: Self.dayName(date, calendar: calendar), directoryHint: .isDirectory)
             .appending(path: Self.folderName(for: tool), directoryHint: .isDirectory)
     }
@@ -181,6 +191,11 @@ public struct OutputDirectory: Sendable {
     /// Opens `<base>/<day>/<tool>`, creating the two inner folders without following links.
     /// The caller closes the returned descriptor.
     func openRunDirectory(for tool: ToolID, date: Date, calendar: Calendar) throws -> Int32 {
+        if direct {
+            let descriptor = open(baseDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard descriptor >= 0 else { throw Self.posixError(errno, baseDirectory) }
+            return descriptor
+        }
         // The base folder is the user's own choice and may itself be a link; trust it.
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         var descriptor = open(baseDirectory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)

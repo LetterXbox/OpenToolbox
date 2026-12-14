@@ -86,7 +86,11 @@ struct QuickAccessSection: View {
         } header: {
             Text(L("Quick Access in Finder"))
         } footer: {
-            Text(L("Right-click in Finder and choose Quick Actions or Services. Turning off an action moves its workflow to the Trash."))
+            if actions.installed.isEmpty {
+                Text(L("Add only the actions you want. Turning one off moves its workflow to the Trash."))
+            } else {
+                Text(L("Right-click a file in Finder and choose Quick Actions → Customize… if an action is hidden. You can also use Finder → Services."))
+            }
         }
         .onAppear { actions.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

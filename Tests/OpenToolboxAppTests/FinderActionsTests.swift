@@ -27,6 +27,18 @@ struct FinderActionsTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
         actions.set(.zip, enabled: true)
         #expect(actions.installed == [.zip])
+        let contents = root.appending(path: FinderAction.zip.filename).appending(path: "Contents")
+        func plist(_ name: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: contents.appending(path: name))
+            return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        }
+        let services = try #require(try plist("Info.plist")["NSServices"] as? [[String: Any]])
+        #expect(services.first?["NSBackgroundColorName"] as? String == "background")
+        #expect(services.first?["NSSendFileTypes"] as? [String] == ["public.item"])
+        let metadata = try #require(try plist("document.wflow")["workflowMetaData"] as? [String: Any])
+        #expect(metadata["presentationMode"] as? Int == 15)
+        #expect(metadata["applicationBundleID"] as? String == "com.apple.finder")
+        #expect(metadata["inputTypeIdentifier"] as? String == "com.apple.Automator.fileSystemObject")
         actions.set(.extract, enabled: true)
         actions.set(.zip, enabled: false)
         #expect(actions.installed == [.extract])

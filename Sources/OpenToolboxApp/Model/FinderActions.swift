@@ -32,6 +32,7 @@ enum FinderAction: String, CaseIterable, Identifiable {
             "NSRequiredContext": ["NSApplicationIdentifier": "com.apple.finder"],
             "NSSendFileTypes": inputTypes,
             "NSIconName": "NSActionTemplate",
+            "NSBackgroundColorName": "background",
         ]
     }
 
@@ -50,12 +51,19 @@ enum FinderAction: String, CaseIterable, Identifiable {
             "BundleIdentifier": "com.apple.RunShellScript", "Class Name": "RunShellScriptAction",
             "UUID": UUID().uuidString, "InputUUID": UUID().uuidString, "OutputUUID": UUID().uuidString,
         ]
+        let finder = "com.apple.finder"
+        let finderPath = "/System/Library/CoreServices/Finder.app"
+        let input = "com.apple.Automator.fileSystemObject"
+        let output = "com.apple.Automator.nothing"
         let metadata: [String: Any] = [
             "workflowTypeIdentifier": "com.apple.Automator.servicesMenu",
-            "serviceApplicationBundleID": "com.apple.finder", "serviceApplicationPath": "/System/Library/CoreServices/Finder.app",
-            "serviceInputTypeIdentifier": "com.apple.Automator.fileSystemObject",
-            "serviceOutputTypeIdentifier": "com.apple.Automator.nothing",
-            "serviceProcessesInput": false, "presentationMode": 11,
+            "applicationBundleID": finder, "applicationPath": finderPath,
+            "applicationBundleIDsByPath": [finderPath: finder], "applicationPaths": [finderPath],
+            "serviceApplicationBundleID": finder, "serviceApplicationPath": finderPath,
+            "inputTypeIdentifier": input, "serviceInputTypeIdentifier": input,
+            "outputTypeIdentifier": output, "serviceOutputTypeIdentifier": output,
+            "processesInput": false, "serviceProcessesInput": false, "useAutomaticInputType": false,
+            "systemImageName": "NSActionTemplate", "presentationMode": 15,
         ]
         return ["AMApplicationBuild": "523", "AMApplicationVersion": "2.10",
                 "AMDocumentVersion": "2", "actions": [["action": action]], "connectors": [String: String](),
@@ -95,7 +103,10 @@ final class FinderActions {
 
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Services"),
          trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
-         notify: @escaping () -> Void = { NSUpdateDynamicServices() }) {
+         notify: @escaping () -> Void = {
+             NSUpdateDynamicServices()
+             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSUpdateDynamicServices() }
+         }) {
         self.trash = trash
         self.directory = directory
         self.notify = notify

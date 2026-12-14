@@ -21,6 +21,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            QuickAccessSection()
             GeneralSettingsSection(model: model, loginItem: model.loginItem)
 
             Section {
@@ -40,7 +41,7 @@ struct SettingsView: View {
             } header: {
                 Text(L("Output"))
             } footer: {
-                Text(L("File tools never overwrite originals. Each run is saved in a dated subfolder."))
+                Text(L("File tools never overwrite originals. Finder actions can also save copies beside the originals."))
             }
 
             if let root = model.engines.rootDirectory {

@@ -46,6 +46,22 @@ final class AppModel {
 
     private(set) var hotKeyUnavailable = false
     let loginItem = LoginItem()
+    let finderActions: FinderActions
+
+    func claimWelcome() -> Bool {
+        guard !defaults.bool(forKey: "DidShowQuickAccessWelcome") else { return false }
+        defaults.set(true, forKey: "DidShowQuickAccessWelcome")
+        return true
+    }
+
+    private func removeFinderActionsIfNeeded(_ tools: [ToolDescriptor]) {
+        guard tools.contains(where: { $0.id == "files.archive" }) else { return }
+        finderActions.refresh()
+        for action in finderActions.installed {
+            finderActions.set(action, enabled: false)
+            if let error = finderActions.error { engines.reportError(error) }
+        }
+    }
 
     @ObservationIgnored private var windows: [ObjectIdentifier: WindowModel] = [:]
     @ObservationIgnored private weak var activeWindow: WindowModel?
@@ -55,7 +71,8 @@ final class AppModel {
     @ObservationIgnored private var hotKey: GlobalHotKey?
     @ObservationIgnored private let notifier = ToolNotifier()
 
-    init(defaults: UserDefaults = .standard, engines: EngineCenter? = nil) {
+    init(defaults: UserDefaults = .standard, engines: EngineCenter? = nil, finderActions: FinderActions = FinderActions()) {
+        self.finderActions = finderActions
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.preferencesKey),
             let stored = try? JSONDecoder().decode(ToolPreferences.self, from: data)
@@ -224,6 +241,7 @@ final class AppModel {
             defaults.set(data, forKey: Self.preferencesKey)
         }
         if !enabled {
+            removeFinderActionsIfNeeded([tool])
             for window in windows.values { window.close(tool.id) }
         }
     }
@@ -236,6 +254,7 @@ final class AppModel {
             defaults.set(data, forKey: Self.preferencesKey)
         }
         if !enabled {
+            removeFinderActionsIfNeeded(available)
             for tool in available {
                 for window in windows.values { window.close(tool.id) }
             }

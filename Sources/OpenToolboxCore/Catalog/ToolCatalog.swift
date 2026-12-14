@@ -142,7 +142,7 @@ public enum ToolCatalog {
             symbolName: "sparkles", keywords: ["summarize", "summary", "tldr", "ai", "apple intelligence"]),
         ToolDescriptor(
             id: "files.archive", category: .textAndFiles,
-            title: "Zip & Unzip", summary: "Create and extract ZIP, 7z, TAR, and RAR archives.",
+            title: "Zip & Unzip", summary: "Create ZIP, 7z, and TAR archives. Extract these and RAR archives.",
             symbolName: "archivebox", keywords: ["zip", "unzip", "7z", "rar", "tar", "archive", "extract", "compress"],
             requiredEngines: [EngineCatalog.sevenZipID]),
         ToolDescriptor(

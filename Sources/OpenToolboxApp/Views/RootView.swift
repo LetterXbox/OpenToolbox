@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(UpdateCenter.self) private var updates
     @Environment(\.openWindow) private var openWindow
     @State private var window = WindowModel()
+    @State private var showingWelcome = false
 
     private struct PresentedEngineError {
         let ids: Set<UUID>
@@ -82,8 +83,13 @@ struct RootView: View {
         .onAppear {
             model.register(window) { [openWindow] in openWindow(id: MainWindow.id) }
             let notice = updates.takeLaunchNotice()
-            if updates.takeWindowRequest() || notice { openWindow(id: SoftwareUpdateWindow.id) }
+            if updates.takeWindowRequest() || notice {
+                openWindow(id: SoftwareUpdateWindow.id)
+            } else if isRunningFromAppBundle && model.claimWelcome() {
+                showingWelcome = true
+            }
         }
+        .sheet(isPresented: $showingWelcome) { WelcomeView() }
         .onDisappear { model.unregister(window) }
     }
 }

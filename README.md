@@ -29,9 +29,10 @@ OpenToolbox is a Swift and SwiftUI utility suite for macOS 15+. Built-in tools r
 
 - **Native macOS 15+.** Built with Swift, SwiftUI, and Apple frameworks with no Electron or web wrappers, packaged as a universal binary for Apple silicon and Intel.
 - **Offline by default.** No accounts, telemetry, or file uploads. Built-in tools, including Translate, Transcribe, Summarize, and offline PDF conversion, process data locally on your Mac.
-- **Originals untouched.** Exporting tools write collision-safe copies into `<output folder>/<yyyy-MM-dd>/<tool>/`. Existing files change only when you choose an in-place action (Batch Rename's **Rename in place** mode with undo, Find Duplicates moving selected copies to Trash, Quarantine Helper, or File Metadata & Cleanup removing extended attributes, toggling file flags, or cleaning `.DS_Store` and AppleDouble files).
+- **Originals untouched.** Exporting tools write collision-safe copies into `<output folder>/<yyyy-MM-dd>/<tool>/`, and Finder archive actions can also save collision-safe copies beside the originals. Existing files change only when you choose an in-place action (Batch Rename's **Rename in place** mode with undo, Find Duplicates moving selected copies to Trash, Quarantine Helper, or File Metadata & Cleanup removing extended attributes, toggling file flags, or cleaning `.DS_Store` and AppleDouble files).
 - **On-demand engines.** Built-in tools need no extra downloads. Tools backed by external CLI binaries start disabled in the **Tool Catalog** and download pinned, SHA-256-verified builds only when you install them in **Engine Manager**.
 - **Multi-window workflow.** Each window keeps its own tool state and `⌘K` **Quick Open** palette. Background jobs continue when you switch tools, and **Settings → General** adds optional menu bar mode, global `⌃⌥K` Quick Open, and launch at login (all off by default).
+- **Optional Finder archive actions.** In **Settings → Quick Access in Finder**, you can turn on individual right-click commands (**Compress to ZIP**, **Compress to 7z**, **Compress with Options…**, and **Extract Archives**) or choose default double-click apps for ZIP, 7z, RAR, and TAR files. Every action starts off, appears directly at the bottom of Finder's right-click menu or under **Services** with no Quick Actions toggle in System Settings, and leaves existing file associations unchanged.
 
 ## Install
 
@@ -59,6 +60,18 @@ OpenToolbox includes 86 tools across five categories:
 - **Mac Utilities (16).** Keep Awake, Battery Health, Network Speed Test, Disk Speed Test, Disks & Volumes, Quarantine Helper, Hidden Settings, Wi-Fi Password, Reset Permissions, Sleep & Wake Diagnostics, Ports & File Locks, Default Apps, App Inspector, Local Network & DNS, Launch Agents, and Quick Look Helper.
 - **Media (20).** Record Screen, Record Audio, Trim Audio, Extract Frames, and 16 on-demand tools using `ffmpeg`, `ffprobe`, or `yt-dlp`: Compress Video, Convert Video, Resize Video, Crop & Rotate Video, Trim Video, Merge Videos, Mute Video, Replace Audio, Change Video Speed, Video to GIF, Burn In Subtitles, Media Info, Convert Audio, Extract Audio, Clean Up Audio, and Download Video.
 
+### Finder quick access
+
+In the installed `OpenToolbox.app`, open **Settings → Quick Access in Finder** to enable archive commands individually. All Finder actions start off and use **Zip & Unzip** (`7zz`):
+
+- **Compress to ZIP** and **Compress to 7z** create a `.zip` or `.7z` archive from the selected files or folders.
+- **Compress with Options…** opens Zip & Unzip so you can choose ZIP, 7z, or TAR format, set the archive name and compression level, add an optional password for ZIP or 7z, and pick the destination.
+- **Extract Archives** extracts `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.tgz`, `.bz2`, `.xz`, `.txz`, and `.iso` archives.
+
+Enabled actions install standard Finder service workflows in `~/Library/Services/` and appear directly at the bottom of Finder's right-click menu or in the **Services** submenu without enabling Quick Actions in System Settings. When all selected items are in one folder, Finder actions default to **Save beside originals** with collision-safe names and place extracted files inside a new folder. Otherwise, they save into your configured output folder. Turning an action off moves its workflow to the Trash, and turning off **Zip & Unzip** removes any OpenToolbox Finder actions you enabled. If you move `OpenToolbox.app` to another folder, turn each enabled action off and back on so its workflow targets the new app location.
+
+**Open archives on double-click** in the same section lets you separately choose the default app for `.zip`, `.7z`, `.rar`, and `.tar` files. OpenToolbox leaves your existing double-click associations unchanged unless you change them there.
+
 ### On-demand engines
 
 Engines are shared across tools, verified by SHA-256, stored under `~/Library/Application Support/OpenToolbox/engines/`, and removable in one click from **Engine Manager**:
@@ -74,7 +87,7 @@ Engines are shared across tools, verified by SHA-256, stored under `~/Library/Ap
 
 OpenToolbox collects no telemetry and never uploads your files. It connects to the network only when you start an online action:
 
-- Installing on-demand engines in **Engine Manager**
+- Installing on-demand engines in **Engine Manager** or when prompted by an engine-backed tool
 - Downloading a URL in Download Video or loading a URL in Web Page to PDF
 - Running Network Speed Test
 - Viewing or searching the Apple Maps view in Coordinate Picker
@@ -87,7 +100,7 @@ On first use of a language, macOS may download an on-device language pack for Tr
 
 ## Known limitations
 
-See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for signing, platform, tool, and updater limitations.
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for signing, platform, Finder action, tool, and updater limitations.
 
 ## Build from source
 

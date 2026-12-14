@@ -113,10 +113,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard RecordingSessions.isRecording else { return .terminateNow }
+        guard RecordingSessions.isRecording else {
+            model.beginTermination()
+            return .terminateNow
+        }
         Task {
             let finished = await RecordingSessions.stopAll()
-            if !finished { updates.cancelRelaunch() }
+            if finished {
+                model.beginTermination()
+            } else {
+                updates.cancelRelaunch()
+            }
             sender.reply(toApplicationShouldTerminate: finished)
             if !finished {
                 let alert = NSAlert()
@@ -138,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !model.isTerminating else { return false }
         if !flag, model.hasOpenWindow {
             model.showWindow()
             return false

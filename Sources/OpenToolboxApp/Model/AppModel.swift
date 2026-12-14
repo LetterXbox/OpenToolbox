@@ -63,6 +63,7 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private(set) var isTerminating = false
     @ObservationIgnored private var windows: [ObjectIdentifier: WindowModel] = [:]
     @ObservationIgnored private weak var activeWindow: WindowModel?
     @ObservationIgnored private var pendingItem: SidebarItem?
@@ -142,6 +143,7 @@ final class AppModel {
     }
 
     private func reveal(_ id: ToolID, in windowID: UUID?) {
+        guard !isTerminating else { return }
         guard isActive(id) else { return showWindow() }
         if let window = windows.values.first(where: { $0.id == windowID }) {
             window.open(.tool(id))
@@ -164,6 +166,7 @@ final class AppModel {
 
     /// Brings a window forward, opening one if none is open.
     func showWindow() {
+        guard !isTerminating else { return }
         NSApp.activate()
         if let window = frontWindow?.window {
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -194,14 +197,22 @@ final class AppModel {
         showWindow()
     }
 
+    func beginTermination() {
+        isTerminating = true
+    }
+
+    func activationPolicy(hasOtherWindow: Bool) -> NSApplication.ActivationPolicy? {
+        guard !isTerminating else { return nil }
+        return windows.isEmpty && showsMenuBarExtra && !hasOtherWindow ? .accessory : .regular
+    }
+
     private func updateActivationPolicy(closing: ObjectIdentifier? = nil) {
         guard let app = NSApp else { return }
         let hasOtherWindow = app.windows.contains { window in
             ObjectIdentifier(window) != closing && window.isVisible && window.styleMask.contains(.titled)
                 && !(window is NSPanel)
         }
-        let policy: NSApplication.ActivationPolicy =
-            windows.isEmpty && showsMenuBarExtra && !hasOtherWindow ? .accessory : .regular
+        guard let policy = activationPolicy(hasOtherWindow: hasOtherWindow) else { return }
         if app.activationPolicy() != policy { app.setActivationPolicy(policy) }
     }
 

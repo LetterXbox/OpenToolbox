@@ -194,26 +194,30 @@ rm -rf "$STAGE"
 hdiutil verify "$DMG_PATH"
 
 echo "==> Checking the app inside the disk image"
-MOUNT="$(mktemp -d "$WORK/mount.XXXXXX")"
-is_mounted() {
-    [ -d "$MOUNT" ] && [ "$(stat -f %d "$MOUNT")" != "$(stat -f %d "$WORK")" ]
+ATTACH_PLIST="$WORK/dmg-attach.plist"
+DEVICE=""
+MOUNT=""
+is_attached() {
+    [ -n "$DEVICE" ] && diskutil info "$DEVICE" >/dev/null 2>&1
 }
 unmount_dmg() {
-    if is_mounted; then
-        diskutil eject "$MOUNT" >/dev/null 2>&1 || hdiutil detach "$MOUNT" -quiet || true
+    if is_attached; then
+        diskutil eject "$DEVICE" >/dev/null 2>&1 || hdiutil detach "$DEVICE" -quiet || true
     fi
-    if [ -d "$MOUNT" ] && ! is_mounted; then
-        rmdir "$MOUNT" 2>/dev/null || true
-    fi
+    rm -f "$ATTACH_PLIST"
 }
 trap unmount_dmg EXIT
 
-if diskutil image attach --help >/dev/null 2>&1; then
-    diskutil image attach --readOnly --nobrowse --mountPoint "$MOUNT" "$DMG_PATH" >/dev/null
-else
-    hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG_PATH" >/dev/null
-fi
-is_mounted || { echo "error: the disk image did not mount at $MOUNT" >&2; exit 1; }
+hdiutil attach -readonly -nobrowse -plist "$DMG_PATH" > "$ATTACH_PLIST"
+DEVICE="$(plutil -extract system-entities.0.dev-entry raw "$ATTACH_PLIST")"
+entity_count="$(plutil -extract system-entities raw "$ATTACH_PLIST")"
+for ((i = 0; i < entity_count; i++)); do
+    if MOUNT="$(plutil -extract "system-entities.$i.mount-point" raw "$ATTACH_PLIST" 2>/dev/null)"; then
+        break
+    fi
+    MOUNT=""
+done
+[ -n "$MOUNT" ] && [ -d "$MOUNT/OpenToolbox.app" ] || { echo "error: the disk image did not mount" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$MOUNT/OpenToolbox.app"
 if [ "$SHOULD_NOTARIZE" -eq 1 ]; then
     xcrun stapler validate "$MOUNT/OpenToolbox.app"
@@ -222,7 +226,7 @@ diff -r "$APP" "$MOUNT/OpenToolbox.app"
 echo "App in the disk image matches $APP"
 
 unmount_dmg
-if is_mounted; then
+if is_attached; then
     echo "error: failed to detach $DMG_PATH before signing" >&2
     exit 1
 fi

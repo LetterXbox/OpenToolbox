@@ -225,6 +225,9 @@ public enum ArchiveTool {
 
         var fileCount = try auditExtractedTree(at: extractRoot)
         if let links {
+            guard fileCount == links.fileCount else {
+                throw ArchiveToolError.unsafeArchiveEntry(links.targets[0].path)
+            }
             try links.create(in: extractRoot)
             fileCount += links.targets.count
         }

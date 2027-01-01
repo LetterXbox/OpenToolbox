@@ -35,6 +35,13 @@ struct ArchiveLinksTests {
                     try Data("x".utf8).write(to: url)
                     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
                 }
+                for link in links {
+                    let url = root.appending(path: link.path)
+                    var isDirectory: ObjCBool = false
+                    if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                }
             }
             return EngineProcessResult(exitCode: 0, stdout: Data(output.utf8), stderr: Data())
         }

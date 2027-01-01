@@ -16,6 +16,7 @@ struct ArchiveLinks {
     private static let batchSize = 200
 
     private(set) var targets: [(path: String, target: String)] = []
+    private(set) var fileCount = 0
 
     static func isZIP(_ archive: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: archive) else { return false }
@@ -31,14 +32,17 @@ struct ArchiveLinks {
         ["x", "-so", "-bd", "-spd", "-ssc", "-tzip"] + links.map { "-i!\($0.path)" } + ["--", archive.path]
     }
 
-    static func parseListing(_ listing: String) throws -> [Link] {
+    static func parseListing(_ listing: String) throws -> (links: [Link], fileCount: Int) {
         var links: [Link] = []
+        var fileCount = 0
         var path = ""
         var size = 0
         for line in listing.split(separator: "\n") {
             if line.hasPrefix("Path = ") {
                 path = String(line.dropFirst(7))
                 size = 0
+            } else if line == "Folder = -" {
+                fileCount += 1
             } else if line.hasPrefix("Size = ") {
                 size = Int(line.dropFirst(7)) ?? 0
             } else if line.hasPrefix("Attributes = "), line.split(separator: " ").last?.first == "l" {
@@ -48,7 +52,7 @@ struct ArchiveLinks {
                 links.append(Link(path: path, size: size))
             }
         }
-        return links
+        return (links, fileCount - links.count)
     }
 
     /// Finds the links in `archive` and reads their targets. Returns nil if there are none, or if
@@ -59,10 +63,11 @@ struct ArchiveLinks {
         guard isZIP(archive) else { return nil }
         let listing = try await runner(executable, listArguments(archive: archive), standardInput)
         guard listing.exitCode == 0, listing.stdout.count < EngineProcess.defaultMaxOutputBytes else { return nil }
-        let links = try parseListing(listing.stdoutString)
+        let (links, fileCount) = try parseListing(listing.stdoutString)
         guard !links.isEmpty else { return nil }
 
         var result = ArchiveLinks()
+        result.fileCount = fileCount
         for start in stride(from: 0, to: links.count, by: batchSize) {
             let batch = links[start..<min(start + batchSize, links.count)]
             let output = try await runner(executable, readArguments(batch, archive: archive), standardInput)

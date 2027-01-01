@@ -8,7 +8,8 @@ struct ArchiveLinksTests {
 
     /// Extracts a fake ZIP whose regular files are `files` and whose links are `links`.
     private func extract(
-        files: [String], links: [Entry], targetOutput: String? = nil, in directory: URL
+        files: [String], links: [Entry], targetOutput: String? = nil, stopsAfterEngine: Bool = false,
+        in directory: URL
     ) async throws -> ArchiveExtractResult {
         let archive = directory.appending(path: "app.zip")
         try Data([0x50, 0x4b, 0x03, 0x04]).write(to: archive)
@@ -42,6 +43,7 @@ struct ArchiveLinksTests {
                         try FileManager.default.removeItem(at: url)
                     }
                 }
+                if stopsAfterEngine { withUnsafeCurrentTask { $0?.cancel() } }
             }
             return EngineProcessResult(exitCode: 0, stdout: Data(output.utf8), stderr: Data())
         }
@@ -69,6 +71,20 @@ struct ArchiveLinksTests {
             #expect(FileManager.default.isExecutableFile(atPath: kit))
             #expect(FileManager.default.fileExists(
                 atPath: result.output.appending(path: "\(framework)/Resources/Info.plist").path))
+        }
+    }
+
+    @Test(arguments: [["file"], ["file", "dir/inner"]], [false, true])
+    func stoppingAfterTheEngineFinishesPublishesNothing(files: [String], hasLink: Bool) async throws {
+        try await withTemporaryDirectory { directory in
+            let links: [Entry] = hasLink ? [("l", "file")] : []
+            let task = Task {
+                _ = try await extract(files: files, links: links, stopsAfterEngine: true, in: directory)
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+            let published = FileManager.default.enumerator(atPath: directory.appending(path: "out").path)?
+                .compactMap { $0 as? String } ?? []
+            #expect(!published.contains { $0.hasSuffix("file") || $0.hasSuffix("app") })
         }
     }
 

@@ -194,30 +194,41 @@ rm -rf "$STAGE"
 hdiutil verify "$DMG_PATH"
 
 echo "==> Checking the app inside the disk image"
-ATTACH_PLIST="$WORK/dmg-attach.plist"
-DEVICE=""
-MOUNT=""
-is_attached() {
-    [ -n "$DEVICE" ] && diskutil info "$DEVICE" >/dev/null 2>&1
+DMG_REAL_PATH="$(cd "$DIST" && pwd -P)/$DMG_NAME"
+attached_device() {
+    local info count path i
+    info="$(hdiutil info -plist)" || return 1
+    count="$(plutil -extract images raw - <<<"$info")" || return 1
+    for ((i = 0; i < count; i++)); do
+        path="$(plutil -extract "images.$i.image-path" raw - <<<"$info")" || return 1
+        if [ "$path" = "$DMG_REAL_PATH" ]; then
+            plutil -extract "images.$i.system-entities.0.dev-entry" raw - <<<"$info"
+            return
+        fi
+    done
 }
-unmount_dmg() {
-    if is_attached; then
-        diskutil eject "$DEVICE" >/dev/null 2>&1 || hdiutil detach "$DEVICE" -quiet || true
-    fi
-    rm -f "$ATTACH_PLIST"
+detach_dmg() {
+    local device
+    device="$(attached_device)" || return 1
+    [ -n "$device" ] || return 0
+    diskutil eject "$device" >/dev/null 2>&1 || hdiutil detach "$device" -quiet
 }
-trap unmount_dmg EXIT
+trap 'detach_dmg || true' EXIT
 
-hdiutil attach -readonly -nobrowse -plist "$DMG_PATH" > "$ATTACH_PLIST"
-DEVICE="$(plutil -extract system-entities.0.dev-entry raw "$ATTACH_PLIST")"
-entity_count="$(plutil -extract system-entities raw "$ATTACH_PLIST")"
+attach_info="$(hdiutil attach -readonly -nobrowse -plist "$DMG_REAL_PATH")"
+entity_count="$(plutil -extract system-entities raw - <<<"$attach_info")"
+MOUNT=""
 for ((i = 0; i < entity_count; i++)); do
-    if MOUNT="$(plutil -extract "system-entities.$i.mount-point" raw "$ATTACH_PLIST" 2>/dev/null)"; then
+    if MOUNT="$(plutil -extract "system-entities.$i.mount-point" raw - <<<"$attach_info" 2>/dev/null)"; then
         break
     fi
     MOUNT=""
 done
-[ -n "$MOUNT" ] && [ -d "$MOUNT/OpenToolbox.app" ] || { echo "error: the disk image did not mount" >&2; exit 1; }
+DEVICE="$(attached_device)"
+if [ -z "$DEVICE" ] || [ -z "$MOUNT" ] || [ ! -d "$MOUNT/OpenToolbox.app" ]; then
+    echo "error: the disk image did not mount" >&2
+    exit 1
+fi
 codesign --verify --deep --strict --verbose=2 "$MOUNT/OpenToolbox.app"
 if [ "$SHOULD_NOTARIZE" -eq 1 ]; then
     xcrun stapler validate "$MOUNT/OpenToolbox.app"
@@ -225,11 +236,16 @@ fi
 diff -r "$APP" "$MOUNT/OpenToolbox.app"
 echo "App in the disk image matches $APP"
 
-unmount_dmg
-if is_attached; then
+if ! detach_dmg; then
     echo "error: failed to detach $DMG_PATH before signing" >&2
     exit 1
 fi
+DEVICE="$(attached_device)"
+if [ -n "$DEVICE" ]; then
+    echo "error: $DMG_PATH is still attached" >&2
+    exit 1
+fi
+trap - EXIT
 
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "==> Signing $DMG_NAME"

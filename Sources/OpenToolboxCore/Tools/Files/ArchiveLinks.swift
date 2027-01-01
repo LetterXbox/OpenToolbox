@@ -100,6 +100,7 @@ struct ArchiveLinks {
     /// existing item inside `root`.
     func create(in root: URL) throws {
         for (path, target) in targets {
+            try Task.checkCancellation()
             let parts = Self.components(path)
             guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                   target.utf8.first != 0x2f, !target.utf8.contains(0) else {
@@ -119,6 +120,7 @@ struct ArchiveLinks {
             }
         }
         for (path, _) in targets {
+            try Task.checkCancellation()
             try Self.validate(path, in: root)
         }
         var finished: Set<FileID> = []
@@ -144,6 +146,7 @@ struct ArchiveLinks {
         }
         guard !finished.contains(id) else { return }
         for name in try FileManager.default.contentsOfDirectory(atPath: directory) {
+            try Task.checkCancellation()
             try refuseCycles(in: directory + "/" + name, open: open.union([id]), finished: &finished)
         }
         finished.insert(id)

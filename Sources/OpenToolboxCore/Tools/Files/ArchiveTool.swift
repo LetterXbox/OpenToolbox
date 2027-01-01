@@ -188,6 +188,7 @@ public enum ArchiveTool {
         }
         return try output.writeNewFile(for: tool, preferredName: preferredName) { destination in
             try FileManager.default.moveItem(at: tempArchive, to: destination)
+            try Task.checkCancellation()
         }
     }
 
@@ -241,6 +242,7 @@ public enum ArchiveTool {
             if (info.st_mode & S_IFMT) == S_IFREG {
                 let saved = try output.writeNewFile(for: tool, preferredName: topEntries[0]) { destination in
                     try FileManager.default.moveItem(at: only, to: destination)
+                    try Task.checkCancellation()
                 }
                 return ArchiveExtractResult(output: saved, extractedFileCount: max(fileCount, 1))
             }
@@ -249,11 +251,13 @@ public enum ArchiveTool {
         let folderName = archiveStem(for: archive)
         let savedFolder = try output.writeNewDirectory(for: tool, preferredName: folderName) { destination in
             for entry in topEntries {
+                try Task.checkCancellation()
                 try FileManager.default.moveItem(
                     at: extractRoot.appending(path: entry),
                     to: destination.appending(path: entry)
                 )
             }
+            try Task.checkCancellation()
         }
         return ArchiveExtractResult(output: savedFolder, extractedFileCount: fileCount)
     }
@@ -283,6 +287,7 @@ public enum ArchiveTool {
         let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
         var fileCount = 0
         for name in names {
+            try Task.checkCancellation()
             let child = url.appending(path: name)
             let rel = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
             var info = stat()

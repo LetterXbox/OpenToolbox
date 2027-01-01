@@ -108,11 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var didFinishLaunching = false
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if !didFinishLaunching {
-            launchedForArchives = true
-            for window in NSApp.windows where window.styleMask.contains(.titled) { window.close() }
-        }
+        let isLaunchRequest = !didFinishLaunching && !launchedForArchives
+        let restored = isLaunchRequest ? NSApp.windows.filter { $0.styleMask.contains(.titled) } : []
+        if isLaunchRequest { launchedForArchives = true }
         archives.open(urls, model: model)
+        for window in restored { window.close() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -126,13 +126,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard RecordingSessions.isRecording else {
+        guard RecordingSessions.isRecording || archives.hasWindowlessJobs else {
             model.beginTermination()
             return .terminateNow
         }
         Task {
             let finished = await RecordingSessions.stopAll()
             if finished {
+                await archives.stopForQuit()
                 model.beginTermination()
             } else {
                 updates.cancelRelaunch()

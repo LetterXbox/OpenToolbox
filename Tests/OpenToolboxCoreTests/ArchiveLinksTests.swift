@@ -55,11 +55,12 @@ struct ArchiveLinksTests {
                 ("\(framework)/Resources", "Versions/Current/Resources"),
                 ("\(framework)/Versions/Current", "B"),
                 ("My.app/Links/Only", "../Contents/./Frameworks"),
+                ("My.app/Links/Slash", "..//Contents/Frameworks/"),
             ]
             let result = try await extract(
                 files: ["\(framework)/Versions/B/Kit", "\(framework)/Versions/B/Resources/Info.plist"],
                 links: links, in: directory)
-            #expect(result.extractedFileCount == 6)
+            #expect(result.extractedFileCount == 7)
             for (path, target) in links {
                 let location = result.output.appending(path: path).path
                 #expect(try FileManager.default.destinationOfSymbolicLink(atPath: location) == target)
@@ -88,6 +89,10 @@ struct ArchiveLinksTests {
         [("dir/l", ".")],
         [("dir/l", "..")],
         [("l", "file/x")],
+        [("l", "file/")],
+        [("dir/l", "../DIR")],
+        [("dir/l", "../dir\u{200B}")],
+        [("dir/l", "../other"), ("other/l", "../dir")],
         [("l", "dir/../../escape")],
         [("up", "dir"), ("l", "up/../../escape")],
         [("file", "dir")],
@@ -109,7 +114,7 @@ struct ArchiveLinksTests {
         try await withTemporaryDirectory { directory in
             await #expect(throws: ArchiveToolError.self) {
                 try await extract(
-                    files: ["file", "dir/inner"], links: links.map { (path: $0.0, target: $0.1) }, in: directory)
+                    files: ["file", "dir/inner", "other/inner"], links: links.map { (path: $0.0, target: $0.1) }, in: directory)
             }
             let out = directory.appending(path: "out")
             let published = FileManager.default.enumerator(at: out, includingPropertiesForKeys: nil)?

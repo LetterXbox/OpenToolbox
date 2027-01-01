@@ -133,6 +133,13 @@ final class WindowlessArchiveJobs: NSObject {
         }
     }
 
+    /// Stops every run and waits for its engine and temporary files to be gone.
+    func cancelAll() async {
+        let tasks = entries.values.compactMap(\.task)
+        for task in tasks { task.cancel() }
+        for task in tasks { await task.value }
+    }
+
     private func showStatus(for id: UUID, job: ArchiveJob) {
         guard let entry = entries[id] else { return }
         let name = job.files[0].lastPathComponent

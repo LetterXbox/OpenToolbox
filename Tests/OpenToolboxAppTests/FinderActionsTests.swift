@@ -127,6 +127,33 @@ struct FinderActionsTests {
         #expect(jobs.isEmpty)
     }
 
+    @Test func quittingStopsWindowlessRunsAndTheirEngine() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appending(path: "engine")
+        let pidFile = root.appending(path: "pid")
+        try Data("#!/bin/sh\necho $$ > '\(pidFile.path)'\nexec sleep 60\n".utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let jobs = WindowlessArchiveJobs(statusDelay: .seconds(600)) { _ in }
+        var result: (Int, String?)?
+        jobs.start(ArchiveJob(
+            compresses: false, files: [root.appending(path: "a.tar")],
+            output: OutputDirectory(existingFolder: root), executable: engine)) { result = ($0, $1) }
+        var pid: pid_t?
+        for _ in 0..<200 where pid == nil {
+            try await Task.sleep(for: .milliseconds(25))
+            pid = (try? String(contentsOf: pidFile, encoding: .utf8))
+                .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let engineID = try #require(pid)
+        await jobs.cancelAll()
+        #expect(jobs.isEmpty)
+        #expect(result?.0 == 0)
+        #expect(result?.1 == nil)
+        #expect(kill(engineID, 0) != 0)
+    }
+
     @Test func finderExtractionContainsEvenASingleHiddenFile() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

@@ -13,6 +13,7 @@ struct ArchiveLinks {
 
     private static let maximumLinks = 4_096
     private static let maximumHops = 32
+    private static let maximumDepth = 128
     private static let batchSize = 200
 
     private(set) var targets: [(path: String, target: String)] = []
@@ -112,11 +113,36 @@ struct ArchiveLinks {
         for (path, _) in targets {
             try Self.validate(path, in: root)
         }
+        var finished: Set<FileID> = []
+        try Self.refuseCycles(in: root.path, open: [], finished: &finished)
+    }
+
+    private struct FileID: Hashable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    /// Walks folders through links as the file system resolves them, so a folder that leads back to
+    /// one still being walked is caught whatever its name's case or Unicode form.
+    private static func refuseCycles(in directory: String, open: Set<FileID>, finished: inout Set<FileID>) throws {
+        var info = stat()
+        guard stat(directory, &info) == 0 else {
+            throw ArchiveToolError.unsafeArchiveEntry((directory as NSString).lastPathComponent)
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return }
+        let id = FileID(device: info.st_dev, inode: info.st_ino)
+        guard !open.contains(id), open.count <= maximumDepth else {
+            throw ArchiveToolError.unsafeArchiveEntry((directory as NSString).lastPathComponent)
+        }
+        guard !finished.contains(id) else { return }
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory) {
+            try refuseCycles(in: directory + "/" + name, open: open.union([id]), finished: &finished)
+        }
+        finished.insert(id)
     }
 
     private static func validate(_ path: String, in root: URL) throws {
         let unsafe = ArchiveToolError.unsafeArchiveEntry(path)
-        let parent = components(path).dropLast()
         var resolved: [String] = []
         var pending = Array(components(path).reversed())
         var hops = 0
@@ -133,7 +159,7 @@ struct ArchiveLinks {
                 guard hops <= maximumHops,
                       let target = try? FileManager.default.destinationOfSymbolicLink(atPath: location),
                       target.utf8.first != 0x2f else { throw unsafe }
-                pending += components(target).filter { !$0.isEmpty }.reversed()
+                pending += components(target).map { $0.isEmpty ? "." : $0 }.reversed()
             case S_IFDIR:
                 resolved.append(part)
             case S_IFREG:
@@ -143,7 +169,6 @@ struct ArchiveLinks {
                 throw unsafe
             }
         }
-        guard !parent.starts(with: resolved) else { throw unsafe }
     }
 
     /// Splits on the `/` byte as the file system does. `Character` splitting would miss a slash

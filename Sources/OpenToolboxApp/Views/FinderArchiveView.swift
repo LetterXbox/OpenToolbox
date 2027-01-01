@@ -56,6 +56,7 @@ final class ArchiveRequests: NSObject, NSWindowDelegate {
     private var windows: [NSWindow] = []
     private let jobs = WindowlessArchiveJobs()
     private let onIdle: () -> Void
+    private var isQuitting = false
 
     /// `onIdle` runs when a windowless run ends and leaves no other archive work open.
     init(onIdle: @escaping () -> Void) {
@@ -63,6 +64,12 @@ final class ArchiveRequests: NSObject, NSWindowDelegate {
     }
 
     var hasWindowlessJobs: Bool { !jobs.isEmpty }
+
+    func stopForQuit() async {
+        isQuitting = true
+        await jobs.cancelAll()
+        isQuitting = false
+    }
 
     func open(_ urls: [URL], model: AppModel) {
         guard let request = FinderRequest(action: .extract, files: urls) else {
@@ -91,7 +98,7 @@ final class ArchiveRequests: NSObject, NSWindowDelegate {
     }
 
     private func endIfIdle() {
-        if jobs.isEmpty, windows.isEmpty { onIdle() }
+        if !isQuitting, jobs.isEmpty, windows.isEmpty { onIdle() }
     }
 
     private func showWindow(_ request: FinderRequest, failure: String? = nil, model: AppModel) {
@@ -140,6 +147,15 @@ final class FinderJobDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         archives.open(urls, model: model)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard archives.hasWindowlessJobs else { return .terminateNow }
+        Task {
+            await archives.stopForQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

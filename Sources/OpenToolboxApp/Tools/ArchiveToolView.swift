@@ -37,9 +37,11 @@ struct ArchiveToolView: View {
     @State private var jobWindow: NSWindow?
     @State private var saveBesideOriginal = false
 
-    init(tool: ToolDescriptor, request: FinderRequest? = nil) {
+    init(tool: ToolDescriptor, request: FinderRequest? = nil, failure: String? = nil) {
         self.tool = tool
         self.request = request
+        _failure = State(initialValue: failure)
+        _started = State(initialValue: failure != nil)
         guard let request else { return }
         _mode = State(initialValue: request.action == .extract ? .extract : .compress)
         _files = State(initialValue: request.files)
@@ -144,13 +146,19 @@ struct ArchiveToolView: View {
 
     private func run() {
         guard let sevenZip = model.engines.executableURL(for: EngineCatalog.sevenZipID) else { return }
-        let mode = self.mode, files = self.files, format = self.format, level = self.level
-        let excludeMacMetadata = self.excludeMacMetadata
-        let archiveName = self.archiveName, password = self.password
-        let output = (saveBesideOriginal ? FinderRequest.commonFolder(for: files) : nil)
-            .map { OutputDirectory(existingFolder: $0) } ?? model.outputDirectory
-        let toolID = tool.id
-        let enclose = request != nil && saveBesideOriginal
+        let folder = saveBesideOriginal ? FinderRequest.commonFolder(for: files) : nil
+        let job = ArchiveJob(
+            compresses: mode == .compress,
+            files: files,
+            format: format,
+            level: level,
+            excludeMacMetadata: excludeMacMetadata,
+            archiveName: archiveName,
+            password: password,
+            enclosesSingleFile: request != nil && saveBesideOriginal,
+            output: folder.map { OutputDirectory(existingFolder: $0) } ?? model.outputDirectory,
+            executable: sevenZip
+        )
 
         isWorking = true
         savedURLs = []
@@ -159,41 +167,14 @@ struct ArchiveToolView: View {
 
         task = Task {
             defer { isWorking = false }
-            let accessed = files.map { ($0, $0.startAccessingSecurityScopedResource()) }
-            defer {
-                for (url, ok) in accessed where ok { url.stopAccessingSecurityScopedResource() }
-            }
             do {
-                if mode == .extract {
-                    var totalFiles = 0
-                    for archive in files {
-                        if Task.isCancelled { break }
-                        let res = try await ArchiveTool.extract(
-                            archive,
-                            password: password.isEmpty ? nil : password,
-                            executable: sevenZip,
-                            output: output,
-                            tool: toolID,
-                            encloseSingleFile: enclose
-                        )
-                        savedURLs.append(res.output)
-                        totalFiles += res.extractedFileCount
-                        summaryMessage = L("Extracted \(totalFiles) files into \(savedURLs.count) item(s).")
-                    }
-                } else {
-                    let saved = try await ArchiveTool.compress(
-                        files,
-                        archiveName: archiveName,
-                        format: format,
-                        level: level,
-                        excludeMacMetadata: excludeMacMetadata,
-                        password: format.supportsPassword && !password.isEmpty ? password : nil,
-                        executable: sevenZip,
-                        output: output,
-                        tool: toolID
-                    )
-                    savedURLs = [saved]
-                    summaryMessage = L("Saved \(saved.lastPathComponent)")
+                var totalFiles = 0
+                try await job.run { result in
+                    savedURLs.append(result.output)
+                    totalFiles += result.extractedFileCount
+                    summaryMessage = job.compresses
+                        ? L("Saved \(result.output.lastPathComponent)")
+                        : L("Extracted \(totalFiles) files into \(savedURLs.count) item(s).")
                 }
                 if request != nil, !Task.isCancelled, !savedURLs.isEmpty {
                     NSWorkspace.shared.activateFileViewerSelecting(savedURLs)

@@ -25,6 +25,7 @@ struct OpenToolboxApp: App {
                 .environment(appDelegate.updates)
         }
         .defaultSize(width: 1080, height: 720)
+        .handlesExternalEvents(matching: [])
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton(updates: appDelegate.updates)
@@ -98,13 +99,18 @@ struct ToolsCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     let updates = UpdateCenter()
-    private let archives = ArchiveWindows()
+    private lazy var archives = ArchiveRequests { [weak self] in self?.quitIfUnused() }
+    private var launchedForArchives = false
+    private var didFinishLaunching = false
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if !didFinishLaunching { launchedForArchives = true }
         archives.open(urls, model: model)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        didFinishLaunching = true
+        guard !launchedForArchives else { return model.start() }
         // Needed when launched as a bare SwiftPM executable (`swift run`) so the
         // app gets a Dock icon, a menu bar, and keyboard focus.
         NSApp.setActivationPolicy(.regular)
@@ -141,7 +147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !model.showsMenuBarExtra
+        !model.showsMenuBarExtra && !archives.hasWindowlessJobs
+    }
+
+    private func quitIfUnused() {
+        let hasWindow = NSApp.windows.contains {
+            ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled) && !($0 is NSPanel)
+        }
+        if !model.showsMenuBarExtra, !model.hasOpenWindow, !hasWindow { NSApp.terminate(nil) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

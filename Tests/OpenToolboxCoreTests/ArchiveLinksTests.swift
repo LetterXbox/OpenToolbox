@@ -123,6 +123,15 @@ struct ArchiveLinksTests {
         }
     }
 
+    @Test func refusesALinkThatReplacesAFileBesideACarriageReturnName() async throws {
+        try await withTemporaryDirectory { directory in
+            await #expect(throws: ArchiveToolError.self) {
+                try await extract(
+                    files: ["a", "hidden\r", "victim"], links: [("victim", "a")], in: directory)
+            }
+        }
+    }
+
     @Test func refusesTargetsThatDoNotMatchTheListing() async throws {
         try await withTemporaryDirectory { directory in
             for output in ["fil", "filefile"] {
@@ -137,8 +146,25 @@ struct ArchiveLinksTests {
     @Test func refusesOversizedAndEmptyTargets() {
         for size in [0, Int(PATH_MAX)] {
             #expect(throws: ArchiveToolError.unsafeArchiveEntry("l")) {
-                try ArchiveLinks.parseListing("Path = l\nSize = \(size)\nAttributes =  lrwxr-xr-x\n")
+                try ArchiveLinks.parseListing(Data("Path = l\nSize = \(size)\nAttributes =  lrwxr-xr-x\n".utf8))
             }
+        }
+    }
+
+    @Test func countsFilesWhoseNamesEndInACarriageReturn() async throws {
+        try await withTemporaryDirectory { directory in
+            let result = try await extract(
+                files: ["dir/Icon\r", "dir/file"], links: [("l", "dir/file")], in: directory)
+            #expect(result.extractedFileCount == 3)
+            let listing = "Path = Icon\r\nFolder = -\nSize = 1\nAttributes =  -rw-r--r--\n"
+            #expect(try ArchiveLinks.parseListing(Data(listing.utf8)).fileCount == 1)
+        }
+    }
+
+    @Test func refusesFoldersMarkedAsLinks() {
+        let listing = "Path = d\nFolder = +\nSize = 1\nAttributes = D lrwxr-xr-x\n"
+        #expect(throws: ArchiveToolError.unsafeArchiveEntry("d")) {
+            try ArchiveLinks.parseListing(Data(listing.utf8))
         }
     }
 

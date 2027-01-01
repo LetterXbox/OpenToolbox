@@ -33,21 +33,29 @@ struct ArchiveLinks {
         ["x", "-so", "-bd", "-spd", "-ssc", "-tzip"] + links.map { "-i!\($0.path)" } + ["--", archive.path]
     }
 
-    static func parseListing(_ listing: String) throws -> (links: [Link], fileCount: Int) {
+    /// Reads the listing as bytes: `Character` splitting would join a name's trailing carriage return
+    /// to the line break after it and miss the next line.
+    static func parseListing(_ listing: Data) throws -> (links: [Link], fileCount: Int) {
         var links: [Link] = []
         var fileCount = 0
         var path = ""
         var size = 0
-        for line in listing.split(separator: "\n") {
-            if line.hasPrefix("Path = ") {
-                path = String(line.dropFirst(7))
+        var isFolder = false
+        func value(_ line: Data, _ key: String) -> String? {
+            line.starts(with: key.utf8) ? String(decoding: line.dropFirst(key.utf8.count), as: UTF8.self) : nil
+        }
+        for line in listing.split(separator: 0x0a) {
+            if let name = value(line, "Path = ") {
+                path = name
                 size = 0
-            } else if line == "Folder = -" {
-                fileCount += 1
-            } else if line.hasPrefix("Size = ") {
-                size = Int(line.dropFirst(7)) ?? 0
-            } else if line.hasPrefix("Attributes = "), line.split(separator: " ").last?.first == "l" {
-                guard links.count < maximumLinks, size > 0, size < Int(PATH_MAX) else {
+                isFolder = false
+            } else if let folder = value(line, "Folder = ") {
+                isFolder = folder == "+"
+                if !isFolder { fileCount += 1 }
+            } else if let text = value(line, "Size = ") {
+                size = Int(text) ?? 0
+            } else if let attributes = value(line, "Attributes = "), attributes.split(separator: " ").last?.first == "l" {
+                guard !isFolder, links.count < maximumLinks, size > 0, size < Int(PATH_MAX) else {
                     throw ArchiveToolError.unsafeArchiveEntry(path)
                 }
                 links.append(Link(path: path, size: size))
@@ -64,7 +72,7 @@ struct ArchiveLinks {
         guard isZIP(archive) else { return nil }
         let listing = try await runner(executable, listArguments(archive: archive), standardInput)
         guard listing.exitCode == 0, listing.stdout.count < EngineProcess.defaultMaxOutputBytes else { return nil }
-        let (links, fileCount) = try parseListing(listing.stdoutString)
+        let (links, fileCount) = try parseListing(listing.stdout)
         guard !links.isEmpty else { return nil }
 
         var result = ArchiveLinks()

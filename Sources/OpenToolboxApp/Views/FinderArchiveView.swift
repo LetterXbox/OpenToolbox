@@ -104,7 +104,7 @@ final class ArchiveRequests: NSObject, NSWindowDelegate {
         window.center()
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -118,7 +118,9 @@ struct FinderJobApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
-            .commandsRemoved()
+            .commands {
+                CommandGroup(replacing: .appSettings) {}
+            }
     }
 }
 

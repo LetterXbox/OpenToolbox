@@ -110,6 +110,10 @@ final class AppModel {
         updateActivationPolicy()
     }
 
+    func setMainWindowOpener(_ open: @escaping () -> Void) {
+        openMainWindow = open
+    }
+
     func register(_ window: WindowModel, openWindow: @escaping () -> Void) {
         openMainWindow = openWindow
         window.onFinish = { [weak self] tool, window in self?.notifier.announce(tool, window: window.id) }

@@ -16,9 +16,11 @@ enum ApplicationEntry {
 
 struct OpenToolboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         let model = appDelegate.model
+        let _ = model.setMainWindowOpener { [openWindow] in openWindow(id: MainWindow.id) }
         WindowGroup(L("OpenToolbox"), id: MainWindow.id) {
             RootView()
                 .environment(model)
@@ -44,6 +46,7 @@ struct OpenToolboxApp: App {
         }
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
 
         Window(L("OpenToolbox Settings"), id: SettingsWindow.id) {
             SettingsView()
@@ -53,6 +56,7 @@ struct OpenToolboxApp: App {
         .defaultSize(width: 600, height: 680)
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
 
         MenuBarExtra(
             isInserted: Binding(get: { model.showsMenuBarExtra }, set: { model.showsMenuBarExtra = $0 })
@@ -104,7 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var didFinishLaunching = false
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if !didFinishLaunching { launchedForArchives = true }
+        if !didFinishLaunching {
+            launchedForArchives = true
+            for window in NSApp.windows where window.styleMask.contains(.titled) { window.close() }
+        }
         archives.open(urls, model: model)
     }
 

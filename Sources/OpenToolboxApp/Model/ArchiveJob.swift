@@ -143,6 +143,8 @@ final class WindowlessArchiveJobs: NSObject {
         case (false, let count): L("Extracting \(count) archives…")
         }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "ArchiveJob"
+        item.isVisible = true
         item.button?.image = NSImage(systemSymbolName: "archivebox", accessibilityDescription: title)
         let menu = NSMenu()
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "")

@@ -124,7 +124,7 @@ struct ArchiveLinksTests {
     }
 
     @Test func refusesALinkThatReplacesAFileBesideACarriageReturnName() async throws {
-        try await withTemporaryDirectory { directory in
+        _ = try await withTemporaryDirectory { directory in
             await #expect(throws: ArchiveToolError.self) {
                 try await extract(
                     files: ["a", "hidden\r", "victim"], links: [("victim", "a")], in: directory)

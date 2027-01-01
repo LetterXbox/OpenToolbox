@@ -1,0 +1,154 @@
+import Darwin
+import Foundation
+
+/// Symbolic links stored in a ZIP, such as those inside app frameworks.
+///
+/// 7-Zip never creates them: it extracts everything else, and the links are added to the finished
+/// tree afterwards, so no archive entry can be written through a link.
+struct ArchiveLinks {
+    struct Link: Equatable {
+        let path: String
+        let size: Int
+    }
+
+    private static let maximumLinks = 4_096
+    private static let maximumHops = 32
+    private static let batchSize = 200
+
+    private(set) var targets: [(path: String, target: String)] = []
+
+    static func isZIP(_ archive: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: archive) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 4)) == Data([0x50, 0x4b, 0x03, 0x04])
+    }
+
+    static func listArguments(archive: URL) -> [String] {
+        ["l", "-slt", "-ba", "-spd", "-tzip", "--", archive.path]
+    }
+
+    static func readArguments(_ links: some Sequence<Link>, archive: URL) -> [String] {
+        ["x", "-so", "-bd", "-spd", "-ssc", "-tzip"] + links.map { "-i!\($0.path)" } + ["--", archive.path]
+    }
+
+    static func parseListing(_ listing: String) throws -> [Link] {
+        var links: [Link] = []
+        var path = ""
+        var size = 0
+        for line in listing.split(separator: "\n") {
+            if line.hasPrefix("Path = ") {
+                path = String(line.dropFirst(7))
+                size = 0
+            } else if line.hasPrefix("Size = ") {
+                size = Int(line.dropFirst(7)) ?? 0
+            } else if line.hasPrefix("Attributes = "), line.split(separator: " ").last?.first == "l" {
+                guard links.count < maximumLinks, size > 0, size < Int(PATH_MAX) else {
+                    throw ArchiveToolError.unsafeArchiveEntry(path)
+                }
+                links.append(Link(path: path, size: size))
+            }
+        }
+        return links
+    }
+
+    /// Finds the links in `archive` and reads their targets. Returns nil if there are none, or if
+    /// the archive can't be listed.
+    static func read(
+        from archive: URL, password: String?, executable: URL, standardInput: Data, runner: ArchiveTool.Runner
+    ) async throws -> ArchiveLinks? {
+        guard isZIP(archive) else { return nil }
+        let listing = try await runner(executable, listArguments(archive: archive), standardInput)
+        guard listing.exitCode == 0, listing.stdout.count < EngineProcess.defaultMaxOutputBytes else { return nil }
+        let links = try parseListing(listing.stdoutString)
+        guard !links.isEmpty else { return nil }
+
+        var result = ArchiveLinks()
+        for start in stride(from: 0, to: links.count, by: batchSize) {
+            let batch = links[start..<min(start + batchSize, links.count)]
+            let output = try await runner(executable, readArguments(batch, archive: archive), standardInput)
+            try ArchiveTool.checkExtraction(output, executable: executable, password: password)
+            var contents = output.stdout[...]
+            guard contents.count == batch.reduce(0, { $0 + $1.size }) else {
+                throw ArchiveToolError.unsafeArchiveEntry(batch[start].path)
+            }
+            for link in batch {
+                guard let target = String(validating: contents.prefix(link.size), as: UTF8.self) else {
+                    throw ArchiveToolError.unsafeArchiveEntry(link.path)
+                }
+                contents = contents.dropFirst(link.size)
+                result.targets.append((link.path, target))
+            }
+        }
+        return result
+    }
+
+    /// Adds the links to a tree that holds no links yet. Throws unless every link leads to an
+    /// existing item inside `root`.
+    func create(in root: URL) throws {
+        for (path, target) in targets {
+            let parts = Self.components(path)
+            guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  target.utf8.first != 0x2f, !target.utf8.contains(0) else {
+                throw ArchiveToolError.unsafeArchiveEntry(path)
+            }
+            var directory = root.path
+            for part in parts.dropLast() {
+                directory += "/" + part
+                if mkdir(directory, 0o755) != 0 {
+                    guard errno == EEXIST, Self.type(directory) == S_IFDIR else {
+                        throw ArchiveToolError.unsafeArchiveEntry(path)
+                    }
+                }
+            }
+            guard symlink(target, root.path + "/" + path) == 0 else {
+                throw ArchiveToolError.unsafeArchiveEntry(path)
+            }
+        }
+        for (path, _) in targets {
+            try Self.validate(path, in: root)
+        }
+    }
+
+    private static func validate(_ path: String, in root: URL) throws {
+        let unsafe = ArchiveToolError.unsafeArchiveEntry(path)
+        let parent = components(path).dropLast()
+        var resolved: [String] = []
+        var pending = Array(components(path).reversed())
+        var hops = 0
+        while let part = pending.popLast() {
+            if part == "." { continue }
+            if part == ".." {
+                guard resolved.popLast() != nil else { throw unsafe }
+                continue
+            }
+            let location = ([root.path] + resolved + [part]).joined(separator: "/")
+            switch type(location) {
+            case S_IFLNK:
+                hops += 1
+                guard hops <= maximumHops,
+                      let target = try? FileManager.default.destinationOfSymbolicLink(atPath: location),
+                      target.utf8.first != 0x2f else { throw unsafe }
+                pending += components(target).filter { !$0.isEmpty }.reversed()
+            case S_IFDIR:
+                resolved.append(part)
+            case S_IFREG:
+                guard pending.isEmpty else { throw unsafe }
+                resolved.append(part)
+            default:
+                throw unsafe
+            }
+        }
+        guard !parent.starts(with: resolved) else { throw unsafe }
+    }
+
+    /// Splits on the `/` byte as the file system does. `Character` splitting would miss a slash
+    /// followed by a combining mark.
+    private static func components(_ path: String) -> [String] {
+        path.utf8.split(separator: 0x2f, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private static func type(_ path: String) -> mode_t? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info.st_mode & S_IFMT : nil
+    }
+}

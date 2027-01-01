@@ -71,7 +71,7 @@ final class AppModel {
     @ObservationIgnored private var pendingPalette = false
     @ObservationIgnored private var openMainWindow: (() -> Void)?
     @ObservationIgnored private var hotKey: GlobalHotKey?
-    @ObservationIgnored private let closingWindows = NSHashTable<NSWindow>.weakObjects()
+    @ObservationIgnored private let closingWindows = NSMapTable<NSWindow, NSKeyValueObservation>.weakToStrongObjects()
     @ObservationIgnored private var setActivationPolicy: ((NSApplication.ActivationPolicy) -> Void)?
     @ObservationIgnored private let notifier = ToolNotifier()
 
@@ -115,10 +115,14 @@ final class AppModel {
             _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 guard let window = note.object as? NSWindow else { return }
                 MainActor.assumeIsolated {
-                    if name == NSWindow.willCloseNotification {
-                        self?.closingWindows.add(window)
+                    if name == NSWindow.willCloseNotification, window.isVisible {
+                        let observation = window.observe(\.isVisible, options: .new) { [weak self] window, change in
+                            guard change.newValue == false else { return }
+                            MainActor.assumeIsolated { self?.closingWindows.removeObject(forKey: window) }
+                        }
+                        self?.closingWindows.setObject(observation, forKey: window)
                     } else {
-                        self?.closingWindows.remove(window)
+                        self?.closingWindows.removeObject(forKey: window)
                     }
                     self?.updateActivationPolicy()
                 }
@@ -230,7 +234,7 @@ final class AppModel {
     func updateActivationPolicy() {
         guard let app = NSApp else { return }
         let hasOtherWindow = app.windows.contains { window in
-            !closingWindows.contains(window) && (window.isVisible || window.isMiniaturized)
+            closingWindows.object(forKey: window) == nil && (window.isVisible || window.isMiniaturized)
                 && window.styleMask.contains(.titled) && !(window is NSPanel)
         }
         guard let policy = activationPolicy(hasOtherWindow: hasOtherWindow) else { return }

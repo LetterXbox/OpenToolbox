@@ -48,7 +48,7 @@ To verify a download against the SHA-256 digest shown on the release page, run:
 shasum -a 256 OpenToolbox-<version>-macOS-universal.dmg
 ```
 
-**Updates.** Choose **OpenToolbox → Check for Updates…** to check GitHub Releases manually, or opt in to daily checks, automatic downloads, or pre-release test builds in **Settings → Updates** (all off by default on full releases). Before staging an update, OpenToolbox checks the GitHub SHA-256 digest, bundle identifier, version, and Developer ID signature (matching the installed app's Team ID and Hardened Runtime on every architecture). Ready updates install when you restart or quit, or when you choose **Restart to Update** in the menu bar.
+**Updates.** To check GitHub Releases manually, choose **OpenToolbox → Check for Updates…** or click **Check for Updates…** in **Settings → Updates**. In the same section, you can opt in to daily checks and automatic downloads, or turn on **Settings → Updates → Include test builds** for pre-releases. All three options are off by default on full releases. Before staging an update, OpenToolbox checks the GitHub SHA-256 digest, bundle identifier, version, and Developer ID signature (matching the installed app's Team ID and Hardened Runtime on every architecture). Ready updates install when you restart or quit, or when you choose **Restart to Update** in the menu bar.
 
 ## Tools
 

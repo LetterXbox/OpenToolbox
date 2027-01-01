@@ -5,7 +5,7 @@
 - **Upgrading from v0.5.1 or earlier.** Releases from v0.5.2 onward are signed with an Apple Developer ID and notarized by Apple, so macOS preserves privacy permissions across future updates. Updating from an ad-hoc release (v0.5.1 or earlier) to v0.5.2 or later changes the app's signing identity once, so macOS may ask one more time for **Screen Recording**, **Microphone**, **Speech Recognition**, **Location**, and **Local Network** permissions.
 - **Intel Macs untested.** The universal disk image includes Intel code, but releases are tested only on Apple silicon.
 - **Read-only or translocated app locations.** If OpenToolbox cannot write to its own folder or runs from a temporary location, the update window links to GitHub Releases instead of self-updating.
-- **Updates apply on restart or quit.** While OpenToolbox stays running in the menu bar, a ready update waits until you choose **Restart to Update** or quit.
+- **Updates apply on restart or quit.** With menu bar mode on, closing the last window with `⌘W` keeps OpenToolbox running in the menu bar, so a ready update waits. Quitting with `⌘Q` installs a ready update without reopening OpenToolbox. To install the update and reopen OpenToolbox, choose **Restart to Update**. Turning off **Include test builds** does not downgrade an installed test build.
 
 ## System and hardware requirements
 

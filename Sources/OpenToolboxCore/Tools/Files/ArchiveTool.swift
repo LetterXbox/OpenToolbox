@@ -129,17 +129,12 @@ public enum ArchiveTool {
 
     public static func extractArguments(
         archive: URL,
-        destinationDirectory: URL
+        destinationDirectory: URL,
+        skipsZIPLinks: Bool = false
     ) -> [String] {
-        [
-            "x",
-            "-y",
-            "-bd",
-            "-spd",
-            "-o\(destinationDirectory.path)",
-            "--",
-            archive.path,
-        ]
+        ["x", "-y", "-bd", "-spd"]
+            + (skipsZIPLinks ? ["-tzip", "-snl-"] : [])
+            + ["-o\(destinationDirectory.path)", "--", archive.path]
     }
 
     public static func compress(
@@ -220,22 +215,22 @@ public enum ArchiveTool {
         let extractRoot = staging.appending(path: "extracted", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: extractRoot, withIntermediateDirectories: false)
 
-        let args = extractArguments(archive: archive, destinationDirectory: extractRoot)
         let stdinData = Data("\(secret)\n".utf8)
+        let links = try await ArchiveLinks.read(
+            from: archive, password: password, executable: executable, standardInput: stdinData, runner: runner)
+        let args = extractArguments(
+            archive: archive, destinationDirectory: extractRoot, skipsZIPLinks: links != nil)
         let result = try await runner(executable, args, stdinData)
-        guard result.exitCode == 0 else {
-            let combined = result.stderrString + "\n" + result.stdoutString
-            if isWrongPassword(combined) {
-                throw ArchiveToolError.wrongPassword
-            }
-            throw EngineProcessError.failed(
-                command: executable.lastPathComponent,
-                exitCode: result.exitCode,
-                detail: sanitizeError(result.stderrString.isEmpty ? result.stdoutString : result.stderrString, password: password)
-            )
-        }
+        try checkExtraction(result, executable: executable, password: password)
 
-        let fileCount = try auditExtractedTree(at: extractRoot)
+        var fileCount = try auditExtractedTree(at: extractRoot)
+        if let links {
+            guard fileCount == links.fileCount else {
+                throw ArchiveToolError.unsafeArchiveEntry(links.targets[0].path)
+            }
+            try links.create(in: extractRoot)
+            fileCount += links.targets.count
+        }
         let topEntries = try FileManager.default.contentsOfDirectory(atPath: extractRoot.path)
         guard !topEntries.isEmpty else { throw ArchiveToolError.emptyArchive }
 
@@ -261,6 +256,18 @@ public enum ArchiveTool {
             }
         }
         return ArchiveExtractResult(output: savedFolder, extractedFileCount: fileCount)
+    }
+
+    static func checkExtraction(_ result: EngineProcessResult, executable: URL, password: String? = nil) throws {
+        guard result.exitCode != 0 else { return }
+        if isWrongPassword(result.stderrString + "\n" + result.stdoutString) {
+            throw ArchiveToolError.wrongPassword
+        }
+        throw EngineProcessError.failed(
+            command: executable.lastPathComponent,
+            exitCode: result.exitCode,
+            detail: sanitizeError(result.stderrString.isEmpty ? result.stdoutString : result.stderrString, password: password)
+        )
     }
 
     static func auditExtractedTree(at root: URL) throws -> Int {

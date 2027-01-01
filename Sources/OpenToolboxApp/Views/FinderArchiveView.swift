@@ -5,6 +5,7 @@ import SwiftUI
 struct FinderArchiveView: View {
     @Environment(AppModel.self) private var model
     let request: FinderRequest
+    var failure: String?
 
     var body: some View {
         Group {
@@ -40,7 +41,7 @@ struct FinderArchiveView: View {
                         }
                     }
                 } else {
-                    ArchiveToolView(tool: tool, request: request)
+                    ArchiveToolView(tool: tool, request: request, failure: failure)
                         .environment(\.isToolPageActive, true)
                 }
             }
@@ -49,27 +50,68 @@ struct FinderArchiveView: View {
     }
 }
 
+/// Runs archives opened from Finder, showing a window only when one needs an answer.
 @MainActor
-final class ArchiveWindows: NSObject, NSWindowDelegate {
+final class ArchiveRequests: NSObject, NSWindowDelegate {
     private var windows: [NSWindow] = []
+    private let jobs = WindowlessArchiveJobs()
+    private let onIdle: () -> Void
+    private var isQuitting = false
+
+    /// `onIdle` runs when a windowless run ends and leaves no other archive work open.
+    init(onIdle: @escaping () -> Void) {
+        self.onIdle = onIdle
+    }
+
+    var hasWindowlessJobs: Bool { !jobs.isEmpty }
+
+    func stopForQuit() async {
+        isQuitting = true
+        await jobs.cancelAll()
+        isQuitting = false
+    }
 
     func open(_ urls: [URL], model: AppModel) {
         guard let request = FinderRequest(action: .extract, files: urls) else {
+            NSApp.activate()
             let alert = NSAlert()
             alert.messageText = L("Choose supported archive files.")
             alert.runModal()
+            endIfIdle()
             return
         }
+        open(request, model: model)
+    }
+
+    func open(_ request: FinderRequest, model: AppModel) {
         model.engines.refresh()
-        let view = FinderArchiveView(request: request).environment(model)
+        guard let job = request.windowlessJob(model: model) else {
+            return showWindow(request, model: model)
+        }
+        jobs.start(job) { [self] completed, failure in
+            if let failure {
+                showWindow(request.remaining(after: completed), failure: failure, model: model)
+            } else {
+                endIfIdle()
+            }
+        }
+    }
+
+    private func endIfIdle() {
+        if !isQuitting, jobs.isEmpty, windows.isEmpty { onIdle() }
+    }
+
+    private func showWindow(_ request: FinderRequest, failure: String? = nil, model: AppModel) {
+        let view = FinderArchiveView(request: request, failure: failure).environment(model)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = L("Extract Archives")
+        window.title = request.action == .extract ? L("Extract Archives") : L("Zip & Unzip")
         window.isReleasedWhenClosed = false
         window.delegate = self
         windows.append(window)
         window.center()
+        NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -82,25 +124,41 @@ struct FinderJobApp: App {
     @NSApplicationDelegateAdaptor(FinderJobDelegate.self) private var delegate
 
     var body: some Scene {
-        Window(L("Zip & Unzip"), id: "finder-job") {
-            if let request = FinderRequest(arguments: CommandLine.arguments) {
-                FinderArchiveView(request: request)
-                    .environment(delegate.model)
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {}
             }
-        }
-        .restorationBehavior(.disabled)
-        .defaultSize(width: 640, height: 560)
     }
 }
 
 @MainActor
 final class FinderJobDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
-    private let archives = ArchiveWindows()
+    private let model = AppModel()
+    private let archives = ArchiveRequests { NSApp.terminate(nil) }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let request = FinderRequest(arguments: CommandLine.arguments) else { return NSApp.terminate(nil) }
+        archives.open(request, model: model)
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         archives.open(urls, model: model)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard archives.hasWindowlessJobs else { return .terminateNow }
+        Task {
+            await archives.stopForQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !archives.hasWindowlessJobs
+    }
 }

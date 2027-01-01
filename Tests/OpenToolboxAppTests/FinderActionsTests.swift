@@ -82,6 +82,78 @@ struct FinderActionsTests {
         #expect(request.commonFolder?.path == "/a")
     }
 
+    @Test func onlyRequestsThatNeedAnAnswerOpenAWindow() throws {
+        let files = [URL(fileURLWithPath: "/a/x.zip"), URL(fileURLWithPath: "/a/y.zip")]
+        for action in FinderAction.allCases {
+            let request = try #require(FinderRequest(action: action, files: files))
+            #expect(request.runsWithoutWindow(toolEnabled: true, engineInstalled: true) == (action != .options))
+            #expect(!request.runsWithoutWindow(toolEnabled: false, engineInstalled: true))
+            #expect(!request.runsWithoutWindow(toolEnabled: true, engineInstalled: false))
+        }
+        let scattered = try #require(
+            FinderRequest(action: .extract, files: files + [URL(fileURLWithPath: "/b/z.zip")]))
+        #expect(!scattered.runsWithoutWindow(toolEnabled: true, engineInstalled: true))
+        let extract = try #require(FinderRequest(action: .extract, files: files))
+        #expect(extract.remaining(after: 0) == extract)
+        #expect(extract.remaining(after: 1).files == [files[1]])
+    }
+
+    @Test func windowlessRunReportsFailureWithTheUnfinishedArchives() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appending(path: "engine")
+        let script = """
+            #!/bin/sh
+            for a in "$@"; do case "$a" in -o*) out="${a#-o}";; esac; last="$a"; done
+            case "$last" in *locked.zip) echo "Wrong password" >&2; exit 2;; esac
+            echo ok > "$out/file.txt"
+            """
+        try Data(script.utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let files = ["open.zip", "locked.zip"].map { root.appending(path: $0) }
+        var revealed: [URL] = []
+        let jobs = WindowlessArchiveJobs(statusDelay: .seconds(600)) { revealed = $0 }
+        let job = ArchiveJob(
+            compresses: false, files: files, enclosesSingleFile: true,
+            output: OutputDirectory(existingFolder: root), executable: engine)
+        let (completed, failure) = await withCheckedContinuation { continuation in
+            jobs.start(job) { continuation.resume(returning: ($0, $1)) }
+            #expect(!jobs.isEmpty)
+        }
+        #expect(completed == 1)
+        #expect(failure == ArchiveToolError.wrongPassword.localizedDescription)
+        #expect(revealed.map(\.lastPathComponent) == ["open"])
+        #expect(jobs.isEmpty)
+    }
+
+    @Test func quittingStopsWindowlessRunsAndTheirEngine() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appending(path: "engine")
+        let pidFile = root.appending(path: "pid")
+        try Data("#!/bin/sh\necho $$ > '\(pidFile.path)'\nexec sleep 60\n".utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let jobs = WindowlessArchiveJobs(statusDelay: .seconds(600)) { _ in }
+        var result: (Int, String?)?
+        jobs.start(ArchiveJob(
+            compresses: false, files: [root.appending(path: "a.tar")],
+            output: OutputDirectory(existingFolder: root), executable: engine)) { result = ($0, $1) }
+        var pid: pid_t?
+        for _ in 0..<200 where pid == nil {
+            try await Task.sleep(for: .milliseconds(25))
+            pid = (try? String(contentsOf: pidFile, encoding: .utf8))
+                .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let engineID = try #require(pid)
+        await jobs.cancelAll()
+        #expect(jobs.isEmpty)
+        #expect(result?.0 == 0)
+        #expect(result?.1 == nil)
+        #expect(kill(engineID, 0) != 0)
+    }
+
     @Test func finderExtractionContainsEvenASingleHiddenFile() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

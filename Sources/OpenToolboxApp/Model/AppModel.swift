@@ -31,6 +31,7 @@ final class AppModel {
     /// keeps OpenToolbox running there.
     var showsMenuBarExtra: Bool {
         didSet {
+            guard showsMenuBarExtra != oldValue else { return }
             defaults.set(showsMenuBarExtra, forKey: Self.menuBarKey)
             updateActivationPolicy()
         }
@@ -70,6 +71,8 @@ final class AppModel {
     @ObservationIgnored private var pendingPalette = false
     @ObservationIgnored private var openMainWindow: (() -> Void)?
     @ObservationIgnored private var hotKey: GlobalHotKey?
+    @ObservationIgnored private let closingWindows = NSMapTable<NSWindow, NSKeyValueObservation>.weakToStrongObjects()
+    @ObservationIgnored private var setActivationPolicy: ((NSApplication.ActivationPolicy) -> Void)?
     @ObservationIgnored private let notifier = ToolNotifier()
 
     init(defaults: UserDefaults = .standard, engines: EngineCenter? = nil, finderActions: FinderActions = FinderActions()) {
@@ -101,10 +104,28 @@ final class AppModel {
         }
         loginItem.refresh()
         applyHotKey()
+        observeWindows { policy in
+            if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        }
+    }
+
+    func observeWindows(setActivationPolicy: @escaping (NSApplication.ActivationPolicy) -> Void) {
+        self.setActivationPolicy = setActivationPolicy
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
             _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let closing = name == NSWindow.willCloseNotification ? (note.object as AnyObject?).map(ObjectIdentifier.init) : nil
-                MainActor.assumeIsolated { self?.updateActivationPolicy(closing: closing) }
+                guard let window = note.object as? NSWindow else { return }
+                MainActor.assumeIsolated {
+                    if name == NSWindow.willCloseNotification, window.isVisible {
+                        let observation = window.observe(\.isVisible, options: .new) { [weak self] window, change in
+                            guard change.newValue == false else { return }
+                            MainActor.assumeIsolated { self?.closingWindows.removeObject(forKey: window) }
+                        }
+                        self?.closingWindows.setObject(observation, forKey: window)
+                    } else {
+                        self?.closingWindows.removeObject(forKey: window)
+                    }
+                    self?.updateActivationPolicy()
+                }
             }
         }
         updateActivationPolicy()
@@ -134,7 +155,7 @@ final class AppModel {
     func unregister(_ window: WindowModel) {
         windows[ObjectIdentifier(window)] = nil
         if activeWindow === window { activeWindow = windows.values.first }
-        updateActivationPolicy(closing: window.window.map(ObjectIdentifier.init))
+        updateActivationPolicy()
     }
 
     func windowBecameKey(_ window: WindowModel) {
@@ -210,14 +231,14 @@ final class AppModel {
         return windows.isEmpty && showsMenuBarExtra && !hasOtherWindow ? .accessory : .regular
     }
 
-    private func updateActivationPolicy(closing: ObjectIdentifier? = nil) {
+    func updateActivationPolicy() {
         guard let app = NSApp else { return }
         let hasOtherWindow = app.windows.contains { window in
-            ObjectIdentifier(window) != closing && window.isVisible && window.styleMask.contains(.titled)
-                && !(window is NSPanel)
+            closingWindows.object(forKey: window) == nil && (window.isVisible || window.isMiniaturized)
+                && window.styleMask.contains(.titled) && !(window is NSPanel)
         }
         guard let policy = activationPolicy(hasOtherWindow: hasOtherWindow) else { return }
-        if app.activationPolicy() != policy { app.setActivationPolicy(policy) }
+        setActivationPolicy?(policy)
     }
 
     private func applyHotKey() {

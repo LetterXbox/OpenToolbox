@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isLaunchRequest { launchedForArchives = true }
         archives.open(urls, model: model)
         for window in restored { window.close() }
+        model.updateActivationPolicy()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

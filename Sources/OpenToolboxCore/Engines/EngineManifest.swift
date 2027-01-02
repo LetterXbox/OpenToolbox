@@ -206,20 +206,20 @@ public enum EngineCatalog {
             summary: "Creates and extracts ZIP, 7z, TAR, and RAR archives.",
             license: "LGPL-2.1-or-later, BSD-2-Clause, BSD-3-Clause, unRAR restriction",
             homepage: URL(string: "https://7-zip.org")!,
-            version: "26.06",
+            version: "26.07",
             artifacts: [
                 EngineArtifact(
                     architecture: .arm64,
-                    url: URL(string: "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-mac.tar.xz")!,
-                    sha256: "b6f17920b4240940461dac8ef4009891881ac44d2a5ead625ede2ec8472185dd",
-                    sizeBytes: 965_712,
+                    url: URL(string: "https://github.com/ip7z/7zip/releases/download/26.07/7z2607-mac.tar.xz")!,
+                    sha256: "c3278c141c50d4dbd3a6e884a88ef25802f1b64bdbdd49ee1525c180c58cf400",
+                    sizeBytes: 969_612,
                     payload: .tarXz(executablePath: "7zz")
                 ),
                 EngineArtifact(
                     architecture: .x86_64,
-                    url: URL(string: "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-mac-x64.tar.xz")!,
-                    sha256: "3af68b124052da7fc2a246c96b0bea6a68bfee389baa788f4cead1a133445586",
-                    sizeBytes: 1_025_228,
+                    url: URL(string: "https://github.com/ip7z/7zip/releases/download/26.07/7z2607-mac-x64.tar.xz")!,
+                    sha256: "83490a0d33191e104116c885673b9f1174e78884e70d981dbdc513e027dac359",
+                    sizeBytes: 1_029_108,
                     payload: .tarXz(executablePath: "7zz")
                 ),
             ]

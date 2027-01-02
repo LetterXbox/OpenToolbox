@@ -262,6 +262,45 @@ struct EngineStoreTests {
         }
     }
 
+    @Test func installReleasesLockAcrossConcurrentSubprocessSpawns() async throws {
+        try await withTemporaryDirectory { directory in
+            let (store, _) = try Self.makeStore(in: directory)
+            let manifest = Self.manifest()
+            let stop = OSAllocatedUnfairLock(initialState: false)
+            let spawners = DispatchGroup()
+            for _ in 0..<2 {
+                spawners.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { spawners.leave() }
+                    while !stop.withLock({ $0 }) {
+                        let process = Process()
+                        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+                        if (try? process.run()) != nil {
+                            process.waitUntilExit()
+                        }
+                    }
+                }
+            }
+            let bodyResult: Result<Void, Error>
+            do {
+                for _ in 0..<50 {
+                    try await store.install(manifest)
+                    try store.uninstall(manifest.id)
+                }
+                bodyResult = .success(())
+            } catch {
+                bodyResult = .failure(error)
+            }
+            stop.withLock { $0 = true }
+            await withCheckedContinuation { continuation in
+                spawners.notify(queue: .global()) {
+                    continuation.resume()
+                }
+            }
+            try bodyResult.get()
+        }
+    }
+
     @Test func updateAvailableWhenPinnedBuildChanges() async throws {
         try await withTemporaryDirectory { directory in
             let (store, _) = try Self.makeStore(in: directory)

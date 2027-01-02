@@ -205,6 +205,7 @@ public final class EngineStore: Sendable {
         while try !Self.tryLock(lock) {
             try await Task.sleep(for: .milliseconds(25))
         }
+        defer { Self.unlock(lock) }
         try Task.checkCancellation()
         try self.requireCurrentRoot(root)
 
@@ -343,6 +344,7 @@ public final class EngineStore: Sendable {
         let lock = try Self.mutationLock(id, in: root)
         defer { try? lock.close() }
         guard try Self.tryLock(lock) else { throw EngineStoreError.operationInProgress(id) }
+        defer { Self.unlock(lock) }
         guard let current = try Self.installation(id, in: root) else { return }
 
         let stagingRoot = try Self.managedDirectory(".staging", in: root)
@@ -433,6 +435,10 @@ public final class EngineStore: Sendable {
             if errno == EWOULDBLOCK { return false }
             throw EngineDirectory.posixError()
         }
+    }
+
+    private static func unlock(_ lock: FileHandle) {
+        while flock(lock.fileDescriptor, LOCK_UN) != 0, errno == EINTR {}
     }
 
     private static func requireIdentity(_ directory: EngineDirectory, named name: String, in parent: EngineDirectory) throws {
